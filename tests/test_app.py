@@ -799,3 +799,14 @@ async def test_search_by_camera_shows_only_that_cameras_photos(tmp_path: Path) -
 
     assert first_section.label == "2024-08"
     assert matching_paths == ["DSC_0001.NEF"]
+
+
+async def test_sidebar_refresh_skips_panels_removed_during_shutdown(session: RatingSession) -> None:
+    app = ImageRaterApp(session=session, database_path=session.root / "db.sqlite")
+
+    async with app.run_test(size=(140, 40)):
+        await app.query_one("#info").remove()
+
+        app._refresh_sidebar()
+
+        assert app.query_one("#counts", Static).render()

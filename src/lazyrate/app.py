@@ -1592,12 +1592,19 @@ class ImageRaterApp(App[None]):
         return "   " + describe_pace(ratings_per_minute=ratings_per_minute, unrated_count=unrated_count)
 
     def _refresh_sidebar(self) -> None:
+        """Panels already removed are skipped: background workers can finish while the app shuts down."""
         if self._find_grid() is None:
             return
-        self.query_one("#info", Static).update(self._build_info_text())
-        self.query_one("#sections", Static).update(self._build_sections_text())
-        self.query_one("#counts", Static).update(self._build_counts_text())
-        self.query_one("#settings", Static).update(self._build_settings_text())
+        panel_builders = {
+            "#info": self._build_info_text,
+            "#sections": self._build_sections_text,
+            "#counts": self._build_counts_text,
+            "#settings": self._build_settings_text,
+        }
+        for panel_id, build_text in panel_builders.items():
+            panel = next(iter(self.query(panel_id).results(Static)), None)
+            if panel is not None:
+                panel.update(build_text())
 
     def _build_info_text(self) -> Text:
         """One line per field, empty when unknown, never wrapped: the panel keeps its height from photo to photo, so
