@@ -142,6 +142,7 @@ lazyrate prune ~/Pictures/2025 [--dry-run]     # forget photos no longer on disk
 lazyrate export ~/Pictures/2025 ~/calendar --min-rating 4 [--flat] [--symlink] [--dry-run]  # 4 and 5 stars
 lazyrate export ~/Pictures/2025 ~/maybe --rating 3            # exactly 3 stars (repeatable; 0 = rejected)
 lazyrate list ~/Pictures/2025 --rating 0       # paths of the rejects, relative to the folder (-0 for xargs -0)
+lazyrate guide                                 # scripts and LLM agents: index, set, duplicates, suggestions, sheet
 lazyrate rate ~/Pictures/2025 --db ~/ratings.sqlite   # keep the DB elsewhere (e.g. read-only folder)
 lazyrate classify ~/Pictures/2025              # AI: index, learn from your ratings, report accuracy + suggestions
 lazyrate search ~/Pictures/2025 madeira        # all photos taken in Madeira (GPS), grouped by town
@@ -296,6 +297,17 @@ vanished and new photos share size and date, none of them is matched. Moving a p
 Records of photos that are gone for good stay in the database and do no harm; `lazyrate stats` counts them,
 `lazyrate prune` (`--dry-run` to list first) forgets them. Run it only when every sub folder and disk is there: a
 photo on an unmounted drive counts as gone.
+
+### Scripts and LLM agents
+
+Everything the keys do is also a command, with `--json` output (one object per line) and `--dry-run` for every
+change: `index` (compute what the TUI computes in the background), `list --unrated --query "camera:nikon 2024"`,
+`set --rating 4 PATH...` (or paths on stdin), `duplicates [--keep-best]`, `suggestions` and `accept` (AI), and
+`sheet`, a numbered contact sheet so a vision model can look at 20 photos in one image. Ratings set this way behave
+like key presses: RAW twins follow, XMP is written if switched on.
+
+`lazyrate guide` prints a compact manual for agents (workflow, JSON fields, safety rules); point your agent at it,
+e.g. "run `lazyrate guide`, then cull ~/Pictures/2025". Metadata beyond lazyrate's fields: `exiftool -json`.
 
 ### AI suggestions (optional)
 

@@ -386,6 +386,11 @@ class RatingSession:
     def get_rating(self, media_file: MediaFile) -> int | None:
         return self._ratings.get(media_file.relative_path)
 
+    def get_sharpness(self, media_file: MediaFile) -> float | None:
+        """Edge contrast of the sharpest region (see :func:`lazyrate.fingerprints.measure_sharpness`)."""
+        fingerprint = self._fingerprints.get(media_file.relative_path)
+        return None if fingerprint is None else fingerprint.sharpness
+
     def get_raw_companions(self, media_file: MediaFile) -> list[MediaFile]:
         """RAW files that follow this JPEG / HEIC (RAW+JPEG shooting)."""
         return self._raw_companions.get(media_file.relative_path, [])

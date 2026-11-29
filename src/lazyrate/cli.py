@@ -8,6 +8,7 @@ import sys
 import webbrowser
 from collections import Counter
 from dataclasses import dataclass, replace
+from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -54,14 +55,21 @@ if TYPE_CHECKING:
 
 CURRENT_FOLDER = Path()
 SUBCOMMANDS_WITH_QUERY = frozenset({"search", "map"})
-SUBCOMMANDS = frozenset({"rate", "stats", "export", "list", "classify", "search", "map", "prune"})
+BATCH_SUBCOMMANDS = frozenset({"index", "set", "list", "duplicates", "suggestions", "accept", "sheet"})
+"""Commands for scripts and agents (lazyrate.batch)."""
+SUBCOMMANDS = frozenset({"rate", "stats", "export", "classify", "search", "map", "prune", "guide"}) | BATCH_SUBCOMMANDS
+AGENT_GUIDE_RESOURCE = "data/agent_guide.md"
 ML_INSTALL_HINT = "install the AI extra: uv tool install 'lazyrate[ml] @ git+https://github.com/wrichert/lazyrate'"
 PROGRESS_BAR_WIDTH = 30
 DEFAULT_TEXT_SEARCH_LIMIT = 20
+DEFAULT_ACCEPT_MIN_CONFIDENCE = 0.9
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="lazyrate", description="Rate all images in a folder tree, fast.")
+    parser = argparse.ArgumentParser(
+        prog="lazyrate",
+        description="Rate all images in a folder tree, fast. Scripts and LLM agents: see `lazyrate guide`.",
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     rate_parser = subparsers.add_parser("rate", help="open the rating TUI (default command)")
@@ -90,27 +98,8 @@ def build_parser() -> argparse.ArgumentParser:
     export_parser.add_argument("--dry-run", action="store_true", help="only print what would be exported")
     _add_database_argument(export_parser)
 
-    list_parser = subparsers.add_parser(
-        "list",
-        help="print the paths of photos with a rating, relative to ROOT (e.g. to delete the rejects in a copy)",
-        description="Print the paths of photos with the given rating, relative to ROOT, one per line. Example, "
-        "deleting the rejects from the folder they were copied from: cd ~/phone-backup && "
-        "lazyrate list ~/Pictures/2025 --rating 0 -0 | xargs -0 trash",
-    )
-    list_parser.add_argument("root", type=Path, nargs="?", default=CURRENT_FOLDER, help="default: .")
-    list_rating_selection = list_parser.add_mutually_exclusive_group(required=True)
-    list_rating_selection.add_argument("--min-rating", type=int, default=None, help="at least this many stars")
-    list_rating_selection.add_argument(
-        "--rating",
-        type=int,
-        action="append",
-        dest="ratings",
-        help="exactly this rating, repeatable (0 = rejected), e.g. --rating 0",
-    )
-    list_parser.add_argument(
-        "-0", "--print0", action="store_true", help="separate paths by NUL instead of newline (for xargs -0)"
-    )
-    _add_database_argument(list_parser)
+    subparsers.add_parser("guide", help="how to use lazyrate from scripts and LLM agents (start here as an agent)")
+    _add_batch_parsers(subparsers)
 
     classify_parser = subparsers.add_parser(
         "classify", help="index image content, learn from your ratings, report accuracy and suggestions (AI)"
@@ -166,6 +155,9 @@ def main(argv: list[str] | None = None) -> int:
     if not arguments or (arguments[0] not in SUBCOMMANDS and arguments[0] not in {"-h", "--help"}):
         arguments = ["rate", *arguments]
     parsed = parser.parse_args(arguments)
+    if parsed.command == "guide":
+        print(read_agent_guide())
+        return 0
     if parsed.command in SUBCOMMANDS_WITH_QUERY:
         search_target = resolve_search_target(first_argument=parsed.root, query=parsed.query)
         parsed = argparse.Namespace(**{**vars(parsed), "root": search_target.root, "query": search_target.query})
@@ -190,13 +182,17 @@ def main(argv: list[str] | None = None) -> int:
             return run_search(root=root, store=store, parsed=parsed)
         if parsed.command == "map":
             return run_map(root=root, store=store, parsed=parsed)
-        if parsed.command == "list":
-            return run_list(root=root, store=store, parsed=parsed)
+        if parsed.command in BATCH_SUBCOMMANDS:
+            return run_batch_command(root=root, store=store, parsed=parsed)
         if parsed.command == "prune":
             return run_prune(root=root, store=store, is_dry_run=parsed.dry_run)
         return run_export(root=root, store=store, parsed=parsed)
     finally:
         store.close()
+
+
+def read_agent_guide() -> str:
+    return resources.files("lazyrate").joinpath(AGENT_GUIDE_RESOURCE).read_text(encoding="utf-8")
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,26 +265,24 @@ def run_classify(*, root: Path, store: RatingStore) -> int:
     return 0
 
 
-def run_list(*, root: Path, store: RatingStore, parsed: argparse.Namespace) -> int:
-    """Paths of the photos with the selected ratings that are in the folder now, relative to ``root``, sorted."""
-    selected_ratings = select_export_ratings(min_rating=parsed.min_rating, exact_ratings=parsed.ratings)
-    if not selected_ratings:
-        print(
-            f"lazyrate: --rating must be {REJECTED}..{MAX_STARS}, --min-rating must be 1..{MAX_STARS}",
-            file=sys.stderr,
-        )
+def run_batch_command(*, root: Path, store: RatingStore, parsed: argparse.Namespace) -> int:
+    # Imported lazily: lazyrate.batch builds on this module.
+    from lazyrate import batch
+
+    commands = {
+        "index": lambda: batch.run_index(root=root, store=store, is_ai_enabled=not parsed.no_ai),
+        "set": lambda: batch.run_set(root=root, store=store, parsed=parsed),
+        "list": lambda: batch.run_list(root=root, store=store, parsed=parsed),
+        "duplicates": lambda: batch.run_duplicates(root=root, store=store, parsed=parsed),
+        "suggestions": lambda: batch.run_suggestions(root=root, store=store, parsed=parsed),
+        "accept": lambda: batch.run_accept(root=root, store=store, parsed=parsed),
+        "sheet": lambda: batch.run_sheet(root=root, store=store, parsed=parsed),
+    }
+    try:
+        return commands[parsed.command]()
+    except batch.BatchError as error:
+        print(f"lazyrate: {error}", file=sys.stderr)
         return 2
-    scan_result = scan_and_relocate(root=root, store=store)
-    present_paths = {media_file.relative_path for media_file in scan_result.files}
-    relative_paths = sorted(
-        relative_path
-        for relative_path, rating in store.load_ratings().items()
-        if rating in selected_ratings and relative_path in present_paths
-    )
-    separator = "\0" if parsed.print0 else "\n"
-    sys.stdout.write("".join(relative_path + separator for relative_path in relative_paths))
-    print(f"{len(relative_paths):,} photos", file=sys.stderr)
-    return 0
 
 
 def run_prune(*, root: Path, store: RatingStore, is_dry_run: bool) -> int:
@@ -685,6 +679,103 @@ def print_learning_report(result: LearningResult, store: RatingStore) -> None:
     print(f"Suggestions for {sum(suggestion_counts.values()):,} unrated photos:")
     for label, count in sorted(suggestion_counts.items(), key=lambda item: -item[1]):
         print(f"  {label:<20} {count:>7,}")
+
+
+def _add_batch_parsers(subparsers: argparse._SubParsersAction) -> None:
+    """Commands for scripts and agents; see ``lazyrate guide``."""
+    index_parser = subparsers.add_parser(
+        "index", help="compute everything the TUI computes in the background (duplicates, metadata, AI data)"
+    )
+    _add_root_argument(index_parser)
+    index_parser.add_argument("--no-ai", action="store_true", help="skip the AI data even if installed")
+    _add_database_argument(index_parser)
+
+    set_parser = subparsers.add_parser(
+        "set", help="rate photos given as arguments or on stdin (RAW twins follow, XMP written if on)"
+    )
+    set_parser.add_argument("--root", type=Path, default=CURRENT_FOLDER, help="photo folder (default: .)")
+    set_value = set_parser.add_mutually_exclusive_group(required=True)
+    set_value.add_argument("--rating", type=int, help="0 = rejected, 1..5 stars")
+    set_value.add_argument("--unrate", action="store_true", help="remove the rating")
+    set_parser.add_argument("paths", nargs="*", help="relative to --root (or absolute inside it); none: read stdin")
+    set_parser.add_argument("-0", "--null", action="store_true", help="stdin paths are NUL-separated")
+    _add_change_arguments(set_parser)
+    _add_database_argument(set_parser)
+
+    list_parser = subparsers.add_parser(
+        "list",
+        help="print photos with a rating (paths relative to ROOT, or JSON), optionally matching a search",
+        description="Example, deleting the rejects in the folder they were copied from: cd ~/phone-backup && "
+        "lazyrate list ~/Pictures/2025 --rating 0 -0 | xargs -0 trash",
+    )
+    _add_root_argument(list_parser)
+    list_selection = list_parser.add_mutually_exclusive_group(required=True)
+    list_selection.add_argument("--min-rating", type=int, default=None, help="at least this many stars")
+    list_selection.add_argument(
+        "--rating", type=int, action="append", dest="ratings", help="exactly this rating, repeatable (0 = rejected)"
+    )
+    list_selection.add_argument("--unrated", action="store_true", help="the unrated photos")
+    list_parser.add_argument(
+        "--query", help='only photos matching a search, e.g. "camera:nikon 2024-08 madeira" (same forms as search)'
+    )
+    list_output = list_parser.add_mutually_exclusive_group()
+    list_output.add_argument("-0", "--print0", action="store_true", help="NUL-separated paths (for xargs -0)")
+    list_output.add_argument(
+        "--json", action="store_true", help="one JSON object per photo: rating, date, camera, lens, place"
+    )
+    _add_database_argument(list_parser)
+
+    duplicates_parser = subparsers.add_parser(
+        "duplicates", help="near-duplicate groups with the suggested best (sharpest of the AI's favourites)"
+    )
+    _add_root_argument(duplicates_parser)
+    duplicates_parser.add_argument(
+        "--keep-best", action="store_true", help="reject the unrated other members of each group (rated ones stay)"
+    )
+    _add_change_arguments(duplicates_parser)
+    _add_database_argument(duplicates_parser)
+
+    sheet_parser = subparsers.add_parser(
+        "sheet", help="numbered contact sheet of photos (arguments or stdin) for a model to look at"
+    )
+    sheet_parser.add_argument("--root", type=Path, default=CURRENT_FOLDER, help="photo folder (default: .)")
+    sheet_parser.add_argument("paths", nargs="*", help="relative to --root (or absolute inside it); none: read stdin")
+    sheet_parser.add_argument("-0", "--null", action="store_true", help="stdin paths are NUL-separated")
+    sheet_parser.add_argument("-o", "--output", type=Path, required=True, help="JPEG to write")
+    sheet_parser.add_argument("--columns", type=int, default=5, help="tiles per row (default: 5)")
+    sheet_parser.add_argument("--tile-px", type=int, default=384, help="tile edge in pixels (default: 384)")
+    sheet_parser.add_argument("--json", action="store_true", help="print number -> path as JSON lines")
+    _add_database_argument(sheet_parser)
+
+    for command, help_text in (
+        ("suggestions", "AI suggestions for unrated photos (needs lazyrate[ml])"),
+        ("accept", "rate unrated photos as the AI suggests, above a confidence (needs lazyrate[ml])"),
+    ):
+        suggestion_parser = subparsers.add_parser(command, help=help_text)
+        _add_root_argument(suggestion_parser)
+        suggestion_parser.add_argument(
+            "--kind", choices=("reject", "stars", "all"), default="all" if command == "suggestions" else "reject"
+        )
+        suggestion_parser.add_argument(
+            "--min-confidence",
+            type=float,
+            default=0.0 if command == "suggestions" else DEFAULT_ACCEPT_MIN_CONFIDENCE,
+            help="0..1",
+        )
+        if command == "accept":
+            _add_change_arguments(suggestion_parser)
+        else:
+            suggestion_parser.add_argument("--json", action="store_true", help="one JSON object per suggestion")
+        _add_database_argument(suggestion_parser)
+
+
+def _add_root_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("root", type=Path, nargs="?", default=CURRENT_FOLDER, help="photo folder (default: .)")
+
+
+def _add_change_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--dry-run", action="store_true", help="only print what would change")
+    parser.add_argument("--json", action="store_true", help="one JSON object per change")
 
 
 def _add_near_arguments(parser: argparse.ArgumentParser) -> None:

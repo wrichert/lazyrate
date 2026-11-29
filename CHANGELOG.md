@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Scripts and LLM agents
+- `lazyrate guide`: a compact manual for agents (workflow, JSON fields, safety rules)
+- `index`: compute duplicates, sharpness, metadata and AI data without the TUI
+- `set --rating N PATH...` (or stdin): rate like the keys do; RAW twins follow, XMP written if on
+- `list --unrated`, `--query` (same forms as search) and `--json`
+- `duplicates [--json] [--keep-best]`, `suggestions [--json]`, `accept`: groups, AI suggestions and acting on them;
+  every change command has `--dry-run`
+- `sheet`: numbered contact sheet of photos for vision models (RAW, HEIC, rotation handled)
+
 ## 0.1.0 — first release
 
 Rating

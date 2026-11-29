@@ -221,3 +221,11 @@ def test_list_can_separate_paths_by_nul(photo_root: Path, capsys: pytest.Capture
 def test_list_needs_a_rating_selection(photo_root: Path) -> None:
     with pytest.raises(SystemExit):
         main(["list", str(photo_root)])
+
+
+def test_guide_explains_the_commands_for_agents(capsys: pytest.CaptureFixture[str]) -> None:
+    exit_code = main(["guide"])
+
+    guide = capsys.readouterr().out
+    assert exit_code == 0
+    assert all(command in guide for command in ("lazyrate set", "lazyrate duplicates", "lazyrate accept", "--json"))
