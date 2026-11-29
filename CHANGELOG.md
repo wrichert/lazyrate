@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `camera:samsung galaxy s24` works without quotes: a camera or lens filter takes the following words as long as
+  they continue a camera / lens name of the folder (before, only `samsung` was the filter and the rest an AI search)
 - `lazyrate stats` lists the cameras and their most used lenses, with photo counts (names for `camera:` filters)
 - `ctrl+f` / `ctrl+b` (and `ctrl+d` / `ctrl+u`) page down / up like `pgdn` / `pgup`
 - Drag the line left of the right pane to resize it; the info pane and the preview / map pane each keep their width

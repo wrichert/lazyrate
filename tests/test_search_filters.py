@@ -51,6 +51,29 @@ def test_camera_lens_and_dates_select_photos() -> None:
     assert matching("camera:nikon 2024") == ["nikon_aug.nef"]
 
 
+def test_unquoted_camera_and_lens_names_take_the_words_that_continue_a_known_name() -> None:
+    camera_names = {"samsung Galaxy S24", "NIKON Z 6_2"}
+    lens_names = {"NIKKOR Z 24-70mm f/4 S"}
+
+    filters = parse_search_filters(
+        "camera:samsung Galaxy S24 beach lens:nikkor z 24-70mm sunset 2024",
+        camera_names=camera_names,
+        lens_names=lens_names,
+    )
+
+    assert filters.camera_terms == ("samsung galaxy s24",)
+    assert filters.lens_terms == ("nikkor z 24-70mm",)
+    assert filters.remaining_text == "beach sunset"
+    assert filters.date_range is not None
+
+
+def test_a_word_after_a_camera_name_stays_search_text() -> None:
+    filters = parse_search_filters("camera:nikon madeira", camera_names={"NIKON Z 6_2"})
+
+    assert filters.camera_terms == ("nikon",)
+    assert filters.remaining_text == "madeira"
+
+
 def test_coordinates_and_plain_words_are_no_filters() -> None:
     filters = parse_search_filters("@32.75,-16.95 50km")
 

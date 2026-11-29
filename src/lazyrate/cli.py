@@ -38,6 +38,8 @@ from lazyrate.relocation import find_vanished_paths, relocate_moved_files
 from lazyrate.search_filters import (
     PhotoFilterFacts,
     build_filter_result,
+    collect_camera_names,
+    collect_lens_names,
     parse_search_filters,
     restrict_search_result,
     select_matching_paths,
@@ -444,15 +446,18 @@ def resolve_search(
 ) -> ResolvedSearch:
     """``camera:`` / date filters narrow everything (or are the whole search); coordinates -> radius search; a place
     name -> photos taken there (ranked by the rest of the query with AI); anything else -> text search (AI)."""
+    filter_facts = collect_filter_facts(scan_result=scan_result, locations=locations)
     try:
-        filters = parse_search_filters(query)
+        filters = parse_search_filters(
+            query, camera_names=collect_camera_names(filter_facts), lens_names=collect_lens_names(filter_facts)
+        )
     except ValueError as error:
         raise SearchError(str(error)) from error
     if not filters.is_active:
         return resolve_unfiltered_search(
             query=query, root=root, store=store, scan_result=scan_result, locations=locations
         )
-    matching_facts = select_matching_paths(filters, collect_filter_facts(scan_result=scan_result, locations=locations))
+    matching_facts = select_matching_paths(filters, filter_facts)
     if not filters.remaining_text:
         return ResolvedSearch(result=build_filter_result(filters, matching_facts), format_rank=None, default_limit=None)
     resolved_search = resolve_unfiltered_search(

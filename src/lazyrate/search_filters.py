@@ -15,9 +15,11 @@ from typing import TYPE_CHECKING
 from lazyrate.geo_search import SearchResult
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Collection, Iterable
 
 CAMERA_FILTER_PATTERN = re.compile(r"""(?<!\S)(?:camera|cam):(?:"(?P<quoted>[^"]+)"|(?P<word>\S+))""", re.IGNORECASE)
+FOLLOWING_WORD_PATTERN = re.compile(r"\s+(?P<word>[^\s:]+)(?!\S)")
+"""The next word after a filter term (not another ``name:`` filter)."""
 LENS_FILTER_PATTERN = re.compile(r"""(?<!\S)lens:(?:"(?P<quoted>[^"]+)"|(?P<word>\S+))""", re.IGNORECASE)
 DATE_PATTERN_TEXT = r"(?:19|20)\d\d(?:-\d{1,2}(?:-\d{1,2})?)?"
 DATE_FILTER_PATTERN = re.compile(
@@ -76,27 +78,56 @@ class PhotoFilterFacts:
     """Date taken, else the file's modification time."""
 
 
-def parse_search_filters(text: str) -> SearchFilters:
-    """Split ``text`` into filters and the rest. Raises ``ValueError`` for impossible dates (``2024-13``)."""
-    camera_terms = tuple(extract_term(match) for match in CAMERA_FILTER_PATTERN.finditer(text))
-    text = CAMERA_FILTER_PATTERN.sub(" ", text)
-    lens_terms = tuple(extract_term(match) for match in LENS_FILTER_PATTERN.finditer(text))
-    text = LENS_FILTER_PATTERN.sub(" ", text)
+@dataclass(frozen=True, slots=True)
+class ExtractedTerms:
+    terms: tuple[str, ...]
+    remaining_text: str
+
+
+def parse_search_filters(
+    text: str, *, camera_names: Collection[str] = (), lens_names: Collection[str] = ()
+) -> SearchFilters:
+    """Split ``text`` into filters and the rest. Raises ``ValueError`` for impossible dates (``2024-13``).
+
+    An unquoted ``camera:`` / ``lens:`` term takes the following words as long as they continue a known name, so
+    ``camera:samsung galaxy s24 beach`` filters by "samsung galaxy s24" and searches for "beach".
+    """
+    cameras = extract_filter_terms(text, pattern=CAMERA_FILTER_PATTERN, known_names=camera_names)
+    lenses = extract_filter_terms(cameras.remaining_text, pattern=LENS_FILTER_PATTERN, known_names=lens_names)
+    text = lenses.remaining_text
     date_match = DATE_FILTER_PATTERN.search(text)
     date_range = None
     if date_match is not None:
         date_range = build_date_range(start_text=date_match["start"], end_text=date_match["end"] or date_match["start"])
         text = text[: date_match.start()] + " " + text[date_match.end() :]
     return SearchFilters(
-        camera_terms=camera_terms,
-        lens_terms=lens_terms,
+        camera_terms=cameras.terms,
+        lens_terms=lenses.terms,
         date_range=date_range,
         remaining_text=" ".join(text.split()),
     )
 
 
-def extract_term(match: re.Match[str]) -> str:
-    return (match["quoted"] or match["word"]).casefold()
+def extract_filter_terms(text: str, *, pattern: re.Pattern[str], known_names: Collection[str]) -> ExtractedTerms:
+    folded_names = [name.casefold() for name in known_names]
+    terms: list[str] = []
+    remaining_parts: list[str] = []
+    position = 0
+    for match in pattern.finditer(text):
+        if match.start() < position:
+            continue
+        term = (match["quoted"] or match["word"]).casefold()
+        end = match.end()
+        while match["word"] is not None and (next_word := FOLLOWING_WORD_PATTERN.match(text, end)) is not None:
+            extended_term = f"{term} {next_word['word'].casefold()}"
+            if not any(extended_term in name for name in folded_names):
+                break
+            term, end = extended_term, next_word.end()
+        terms.append(term)
+        remaining_parts.append(text[position : match.start()])
+        position = end
+    remaining_parts.append(text[position:])
+    return ExtractedTerms(terms=tuple(terms), remaining_text=" ".join(remaining_parts))
 
 
 def matches_camera(term: str, camera: str | None) -> bool:
@@ -140,6 +171,14 @@ def create_utc_datetime(*, year: int, month: int, day: int) -> datetime:
         return datetime(year, month, day, tzinfo=UTC)
     except ValueError as error:
         raise ValueError(f"No such date: {year}-{month:02d}-{day:02d}") from error
+
+
+def collect_camera_names(facts: Iterable[PhotoFilterFacts]) -> set[str]:
+    return {photo_facts.camera for photo_facts in facts if photo_facts.camera}
+
+
+def collect_lens_names(facts: Iterable[PhotoFilterFacts]) -> set[str]:
+    return {photo_facts.lens for photo_facts in facts if photo_facts.lens}
 
 
 def select_matching_paths(filters: SearchFilters, facts: Iterable[PhotoFilterFacts]) -> list[PhotoFilterFacts]:

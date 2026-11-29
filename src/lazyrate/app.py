@@ -86,6 +86,8 @@ from lazyrate.screens import (
 from lazyrate.search_filters import (
     SearchFilters,
     build_filter_result,
+    collect_camera_names,
+    collect_lens_names,
     parse_search_filters,
     restrict_search_result,
     select_matching_paths,
@@ -1100,14 +1102,19 @@ class ImageRaterApp(App[None]):
             self._session.clear_search()
             self._refresh_all()
             return
+        filter_facts = self._session.collect_filter_facts()
         try:
-            filters = parse_search_filters(query)
+            filters = parse_search_filters(
+                query,
+                camera_names=collect_camera_names(filter_facts),
+                lens_names=collect_lens_names(filter_facts),
+            )
             radius_query = parse_radius_query(filters.remaining_text)
         except ValueError as error:
             self.notify(str(error), severity="warning", markup=False)
             return
         if filters.is_active:
-            matching_facts = select_matching_paths(filters, self._session.collect_filter_facts())
+            matching_facts = select_matching_paths(filters, filter_facts)
             if not filters.remaining_text:
                 self._apply_search_result(query, build_filter_result(filters, matching_facts))
                 return
