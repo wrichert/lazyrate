@@ -17,10 +17,11 @@ terminal, ratings saved instantly in a small database next to the photos. Afterw
 5-star ones, only the unrated), weed out near duplicates, and export the keepers to a separate folder. Your photos
 themselves are never touched.
 
-![lazyrate grid view, sorted by rating with one section per star level](https://raw.githubusercontent.com/wrichert/lazyrate/main/docs/screenshot.png)
+![lazyrate: grid of photos, rating with one key, big preview, map, duplicate groups, search by place and by content, receipts suggested for rejection](https://raw.githubusercontent.com/wrichert/lazyrate/main/docs/demo.gif)
 
-<sub>Screenshot taken headless with generated demo images, so the thumbnails use the block-character fallback. In
-terminals with a graphics protocol (Ghostty, Kitty, WezTerm, iTerm2) they are shown at full resolution.</sub>
+<sub>Demo photos: public domain and CC0 photos from [Openverse](https://openverse.org) ([credits](https://github.com/wrichert/lazyrate/blob/main/docs/demo-credits.md)),
+with camera, date and place set for the demo. Photos are shown at full resolution in terminals with a graphics
+protocol (Ghostty, kitty, WezTerm); others get Sixel or block characters.</sub>
 
 ## Use cases
 
@@ -443,6 +444,9 @@ uv sync
 uv run pytest
 uv run ruff check . && uv run ruff format .
 ```
+
+The README animation: `uv run python scripts/build_demo_photos.py DEMO` (downloads the demo photos),
+`uv run lazyrate index DEMO`, rate a few, then `uv run --extra ml python scripts/build_demo_gif.py DEMO docs/demo.gif`.
 
 CI runs lint and tests on macOS and Linux with Python 3.12 and 3.13. To release: bump `version` in
 `pyproject.toml`, add a section to `CHANGELOG.md`, commit, then `git tag v0.2.0 && git push --tags`. The release
