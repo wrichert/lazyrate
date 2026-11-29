@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
 - Fix: the browser map (`M`, `lazyrate map`) showed "Access blocked" tiles in Firefox; OpenStreetMap needs a
   Referer, which pages opened as files don't send. The page is now served on `http://127.0.0.1` (photos too)
+- Fix: a background refresh finishing during shutdown could crash on the already removed status bar
 
 ## 0.1.2
 
