@@ -1640,11 +1640,13 @@ class ImageRaterApp(App[None]):
         self._refresh_statusbar()
 
     def _refresh_statusbar(self) -> None:
-        if self._find_grid() is None:
+        """Skipped once the status bar is removed: background workers can finish while the app shuts down."""
+        statusbar = next(iter(self.query("#statusbar").results(Static)), None)
+        if self._find_grid() is None or statusbar is None:
             return
         current_file = self._session.current_file
         if current_file is None:
-            self.query_one("#statusbar", Static).update(Text("no files in this view", style="dim"))
+            statusbar.update(Text("no files in this view", style="dim"))
             return
         section_position = self._session.current_section_position
         section_text = (
@@ -1667,7 +1669,7 @@ class ImageRaterApp(App[None]):
             (self._describe_order(), "cyan"),
             (self._describe_pace(), "green"),
         )
-        self.query_one("#statusbar", Static).update(status_text)
+        statusbar.update(status_text)
 
     def _describe_pace(self) -> str:
         """``   12/min · 340 unrated · ~28 min left`` once enough ratings were given in this session."""

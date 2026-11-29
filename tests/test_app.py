@@ -830,6 +830,17 @@ async def test_sidebar_refresh_skips_panels_removed_during_shutdown(session: Rat
         assert app.query_one("#counts", Static).render()
 
 
+async def test_statusbar_refresh_skips_a_statusbar_removed_during_shutdown(session: RatingSession) -> None:
+    app = ImageRaterApp(session=session, database_path=session.root / "db.sqlite")
+
+    async with app.run_test(size=(140, 40)):
+        await app.query_one("#statusbar").remove()
+
+        app._refresh_all()
+
+        assert app.query_one("#counts", Static).render()
+
+
 async def test_dragging_the_divider_sets_and_remembers_the_pane_width(
     session: RatingSession, store: RatingStore
 ) -> None:
