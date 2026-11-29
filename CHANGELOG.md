@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fix: the browser map (`M`, `lazyrate map`) showed "Access blocked" tiles in Firefox; OpenStreetMap needs a
+  Referer, which pages opened as files don't send. The page is now served on `http://127.0.0.1` (photos too)
+
 ## 0.1.2
 
 - `camera:samsung galaxy s24` works without quotes: a camera or lens filter takes the following words as long as

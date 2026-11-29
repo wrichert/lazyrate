@@ -60,6 +60,7 @@ from lazyrate.learning import (
     train_and_predict,
 )
 from lazyrate.locations import LocationReader, PlaceIndex
+from lazyrate.map_server import MapServer
 from lazyrate.media import scan_media_files
 from lazyrate.one_offs import OneOffDetector
 from lazyrate.pace import RatingPace, describe_pace
@@ -610,6 +611,8 @@ class ImageRaterApp(App[None]):
         self._progress_rows: dict[str, TaskProgressRow] = {}
         self._indexing_progress: IndexingProgress | None = None
         self._preview_cache = PreviewCache(prepare_display=TERMINAL_PAYLOADS.prepare)
+        self._map_server: MapServer | None = None
+        """Serves the browser map (``M``) from the first use until the app quits."""
         self._place_index = PlaceIndex()
         self._is_auto_advance = True
         self._is_grid_mode = True
@@ -679,6 +682,8 @@ class ImageRaterApp(App[None]):
 
     def on_unmount(self) -> None:
         self._preview_cache.shutdown()
+        if self._map_server is not None:
+            self._map_server.stop()
 
     def _notify_moved_files(self) -> None:
         moved_count = len(self._session.recent_moves)
@@ -2011,10 +2016,11 @@ class ImageRaterApp(App[None]):
             return "No search match has GPS data"
         return "No photo in this view has GPS data"
 
-    def _open_with_default_app(self, path: Path) -> None:
+    def _open_with_default_app(self, target: Path | str) -> None:
+        """A file in its default app, a URL in the default browser."""
         opener_command = "open" if sys.platform == "darwin" else "xdg-open"
         try:
-            subprocess.Popen([opener_command, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen([opener_command, str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as error:
             self.notify(f"Cannot open: {error}", severity="error", markup=False)
 
@@ -2044,10 +2050,12 @@ class ImageRaterApp(App[None]):
 
     def _handle_browser_map_written(self, output_path: Path, point_count: int) -> None:
         self._finish_progress("browser-map")
-        self._open_with_default_app(output_path)
+        if self._map_server is None:
+            self._map_server = MapServer(root=self._session.root, page_path=output_path).start()
+        self._open_with_default_app(self._map_server.url)
         self.notify(
-            f"Map of {point_count:,} photos opened in the browser ({shorten_home_path(output_path)}). "
-            "Map tiles load from OpenStreetMap / Esri; photos stay on this computer.",
+            f"Map of {point_count:,} photos opened in the browser ({shorten_home_path(output_path)}, served locally "
+            "while lazyrate runs). Map tiles load from OpenStreetMap / Esri; photos stay on this computer.",
             timeout=6,
             markup=False,
         )

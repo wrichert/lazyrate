@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+import urllib.request
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -577,8 +578,8 @@ async def test_m_shows_the_map_of_search_matches_and_capital_m_writes_the_browse
     store = RatingStore(geo_root / RatingStore.DEFAULT_FILE_NAME)
     session = RatingSession(scan_result=scan_media_files(geo_root), store=store)
     app = ImageRaterApp(session=session, database_path=store.database_path)
-    opened_paths: list[Path] = []
-    monkeypatch.setattr(app, "_open_with_default_app", opened_paths.append)
+    opened_urls: list[str] = []
+    monkeypatch.setattr(app, "_open_with_default_app", opened_urls.append)
 
     async with app.run_test(size=(160, 50)) as pilot:
         await wait_for_locations(pilot, session)
@@ -592,14 +593,15 @@ async def test_m_shows_the_map_of_search_matches_and_capital_m_writes_the_browse
         await pilot.press("M")
         for _ in range(60):
             await pilot.pause(0.05)
-            if opened_paths:
+            if opened_urls:
                 break
+        page = urllib.request.urlopen(opened_urls[0], timeout=5).read().decode()
     store.close()
 
     assert map_image is not None
     assert Basemap.COLORS.current in {color for _count, color in map_image.getcolors(maxcolors=1_000_000)}
-    assert opened_paths == [geo_root / BROWSER_MAP_FILE_NAME]
-    page = opened_paths[0].read_text()
+    assert opened_urls[0].startswith("http://127.0.0.1:")
+    assert (geo_root / BROWSER_MAP_FILE_NAME).exists()
     assert page.count('"path": ') == 3
     assert "munich" not in page
     assert store.database_path.exists()

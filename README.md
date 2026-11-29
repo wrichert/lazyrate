@@ -255,7 +255,9 @@ shows town, region, country and the coordinates of the current photo.
   (`.lazyrate-map.html`) with clustered markers on OpenStreetMap, a satellite (Esri) and a terrain (OpenTopoMap)
   layer; clicking a marker shows a thumbnail, rating, place and path (click the thumbnail to open the photo).
   Thumbnails and coordinates are embedded in the page and never uploaded, but the map tiles are loaded from those
-  services, so they see which area you look at.
+  services, so they see which area you look at. lazyrate serves the page on `http://127.0.0.1` (a random port, only
+  this computer) while the UI runs, or until Ctrl+C for `lazyrate map`: OpenStreetMap blocks tiles for pages opened
+  as files.
 
 Limits: photos without GPS data can't be found this way (older cameras, and images sent through messengers or
 editors that strip EXIF). Names are the English GeoNames names of towns, regions (state, province, island group)

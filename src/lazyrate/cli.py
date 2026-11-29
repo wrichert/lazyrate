@@ -31,6 +31,7 @@ from lazyrate.learning import (
     train_and_predict,
 )
 from lazyrate.locations import LocationReader, PlaceIndex, find_files_missing_locations
+from lazyrate.map_server import MapServer
 from lazyrate.media import scan_media_files
 from lazyrate.one_offs import OneOffDetector
 from lazyrate.ratings import ALL_BUCKETS, MAX_STARS, REJECTED, describe_bucket
@@ -417,8 +418,12 @@ def run_map(*, root: Path, store: RatingStore, parsed: argparse.Namespace) -> in
     )
     print(file=sys.stderr)
     print(f"Map of {len(map_points):,} photos: {output_path}", file=sys.stderr)
-    if not parsed.no_open:
-        webbrowser.open(output_path.resolve().as_uri())
+    if parsed.no_open:
+        return 0
+    map_server = MapServer(root=root, page_path=output_path)
+    print(f"Serving it at {map_server.url} (OpenStreetMap needs a web page); Ctrl+C stops.", file=sys.stderr)
+    webbrowser.open(map_server.url)
+    map_server.serve_until_interrupted()
     return 0
 
 

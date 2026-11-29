@@ -740,11 +740,16 @@ function element(tag, className, text) {
   if (text) node.textContent = text;
   return node;
 }
+const isServed = location.protocol.startsWith("http");
+function photoUrl(photo) {
+  // Served by lazyrate (see map_server.py): photos come from the same local server; as a file: file:// links.
+  return isServed ? "photo/" + photo.path.split("/").map(encodeURIComponent).join("/") : photo.uri;
+}
 function buildPopup(photo) {
   const popup = element("div", "photo-popup");
   if (photo.thumb) {
     const link = element("a");
-    link.href = photo.uri;
+    link.href = photoUrl(photo);
     const image = element("img");
     image.src = photo.thumb;
     image.alt = photo.path;
