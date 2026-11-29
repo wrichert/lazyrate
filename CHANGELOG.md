@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 - `camera:samsung galaxy s24` works without quotes: a camera or lens filter takes the following words as long as
   they continue a camera / lens name of the folder (before, only `samsung` was the filter and the rest an AI search)
