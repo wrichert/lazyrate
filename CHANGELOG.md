@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 Scripts and LLM agents
 - `lazyrate guide`: a compact manual for agents (workflow, JSON fields, safety rules)
@@ -10,6 +10,10 @@ Scripts and LLM agents
 - `duplicates [--json] [--keep-best]`, `suggestions [--json]`, `accept`: groups, AI suggestions and acting on them;
   every change command has `--dry-run`
 - `sheet`: numbered contact sheet of photos for vision models (RAW, HEIC, rotation handled)
+
+Other
+- README animation of the main features (public-domain demo photos; scripts to rebuild it in `scripts/`)
+- Fix: a background reader finishing during shutdown could crash on the already removed sidebar
 
 ## 0.1.0 — first release
 
