@@ -255,6 +255,24 @@ async def test_fast_scrolling_through_grid_pages_does_not_crash(tmp_path: Path) 
     assert index_at_end == 0
 
 
+async def test_page_keys_move_a_grid_page_down_and_up(tmp_path: Path) -> None:
+    for photo_index in range(60):
+        Image.new("RGB", (64, 48), (photo_index * 4, 100, 200 - photo_index)).save(tmp_path / f"p{photo_index:03d}.jpg")
+    store = RatingStore(tmp_path / RatingStore.DEFAULT_FILE_NAME)
+    session = RatingSession(scan_result=scan_media_files(tmp_path), store=store)
+    app = ImageRaterApp(session=session, database_path=tmp_path / RatingStore.DEFAULT_FILE_NAME)
+
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        second_page_start_index = app._grid_pages[1].start_index
+        await pilot.press("pagedown", "ctrl+d", "ctrl+b")
+        await pilot.pause()
+        index_after_paging = session.current_index
+
+    assert second_page_start_index > 1
+    assert index_after_paging == second_page_start_index
+
+
 async def test_rejecting_updates_both_section_counts_in_sidebar_and_grid_headers(session: RatingSession) -> None:
     app = ImageRaterApp(session=session, database_path=session.root / "db.sqlite")
 
@@ -810,3 +828,37 @@ async def test_sidebar_refresh_skips_panels_removed_during_shutdown(session: Rat
         app._refresh_sidebar()
 
         assert app.query_one("#counts", Static).render()
+
+
+async def test_dragging_the_divider_sets_and_remembers_the_pane_width(
+    session: RatingSession, store: RatingStore
+) -> None:
+    app = ImageRaterApp(session=session, database_path=session.root / "db.sqlite")
+
+    async with app.run_test(size=(140, 40)) as pilot:
+        await pilot.mouse_down("#pane-divider")
+        await pilot.hover("#main", offset=(80, 5))
+        await pilot.mouse_up("#main", offset=(80, 5))
+        await pilot.pause()
+        sidebar_width = app.query_one("#sidebar").outer_size.width
+
+    reopened_app = ImageRaterApp(session=session, database_path=session.root / "db.sqlite")
+    async with reopened_app.run_test(size=(140, 40)) as pilot:
+        await pilot.pause()
+        reopened_sidebar_width = reopened_app.query_one("#sidebar").outer_size.width
+
+    assert sidebar_width == 140 - 80 - 1
+    assert reopened_sidebar_width == sidebar_width
+    assert store.load_setting("sidebar_columns") == str(sidebar_width)
+
+
+async def test_divider_keeps_room_for_the_photos(session: RatingSession) -> None:
+    app = ImageRaterApp(session=session, database_path=session.root / "db.sqlite")
+
+    async with app.run_test(size=(140, 40)) as pilot:
+        await pilot.mouse_down("#pane-divider")
+        await pilot.hover("#main", offset=(2, 5))
+        await pilot.mouse_up("#main", offset=(2, 5))
+        await pilot.pause()
+
+        assert app.query_one("#sidebar").outer_size.width == 140 - ImageRaterApp.MIN_PHOTO_AREA_COLUMNS

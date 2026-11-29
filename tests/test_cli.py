@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from conftest import save_fake_raw, save_geotagged_photo
+from conftest import save_fake_raw, save_geotagged_photo, save_photo_with_camera
 
 from lazyrate.cli import main, resolve_search_target
 from lazyrate.export import build_unique_flat_name
@@ -229,3 +229,26 @@ def test_guide_explains_the_commands_for_agents(capsys: pytest.CaptureFixture[st
     guide = capsys.readouterr().out
     assert exit_code == 0
     assert all(command in guide for command in ("lazyrate set", "lazyrate duplicates", "lazyrate accept", "--json"))
+
+
+def test_stats_counts_photos_per_camera_and_lens(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = tmp_path / "cameras"
+    root.mkdir()
+    for index in range(2):
+        save_photo_with_camera(root / f"nikon_{index}.jpg", maker="NIKON CORPORATION", model="NIKON Z 6", lens="50mm")
+    save_photo_with_camera(root / "phone.jpg", maker="samsung", model="Galaxy S24", lens=None)
+    main(["index", str(root), "--no-ai"])
+    capsys.readouterr()
+
+    main(["stats", str(root)])
+
+    output_lines = [line.split() for line in capsys.readouterr().out.splitlines()]
+    assert ["NIKON", "Z", "6", "2"] in output_lines
+    assert ["50mm", "2"] in output_lines
+    assert ["samsung", "Galaxy", "S24", "1"] in output_lines
+
+
+def test_stats_says_how_to_read_cameras_before_indexing(photo_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    main(["stats", str(photo_root)])
+
+    assert "lazyrate index" in capsys.readouterr().out

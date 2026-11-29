@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `lazyrate stats` lists the cameras and their most used lenses, with photo counts (names for `camera:` filters)
+- `ctrl+f` / `ctrl+b` (and `ctrl+d` / `ctrl+u`) page down / up like `pgdn` / `pgup`
+- Drag the line left of the right pane to resize it; the info pane and the preview / map pane each keep their width
+
 ## 0.1.1
 
 Scripts and LLM agents

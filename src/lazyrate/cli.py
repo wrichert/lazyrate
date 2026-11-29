@@ -63,6 +63,10 @@ ML_INSTALL_HINT = "install the AI extra: uv tool install 'lazyrate[ml] @ git+htt
 PROGRESS_BAR_WIDTH = 30
 DEFAULT_TEXT_SEARCH_LIMIT = 20
 DEFAULT_ACCEPT_MIN_CONFIDENCE = 0.9
+NO_CAMERA_LABEL = "(no camera data)"
+CAMERA_NAME_MAX_WIDTH = 50
+LENS_INDENT_WIDTH = 2
+MAX_LENSES_PER_CAMERA = 3
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -239,6 +243,7 @@ def run_stats(*, root: Path, store: RatingStore) -> int:
     scan_result = scan_and_relocate(root=root, store=store)
     print_rating_counts(store)
     print_location_counts(store)
+    print_camera_counts(store=store, scan_result=scan_result)
     print_vanished_count(store=store, scan_result=scan_result)
     embeddings = store.load_embeddings(ClipEmbedder.MODEL_NAME)
     if not embeddings:
@@ -639,6 +644,40 @@ def print_location_counts(store: RatingStore) -> None:
     town_count = len({location.place.path_label for location in locations if location.place is not None})
     top_countries = ", ".join(f"{country} {count:,}" for country, count in country_counts.most_common(5))
     print(f"GPS: {len(locations):,} photos in {town_count:,} towns ({top_countries})")
+
+
+def print_camera_counts(*, store: RatingStore, scan_result: ScanResult) -> None:
+    """Photos per camera, with the most used lenses; from the metadata the TUI, ``index`` or ``search`` read."""
+    current_paths = {media_file.relative_path for media_file in scan_result.files}
+    locations = [location for path, location in store.load_locations().items() if path in current_paths]
+    if not locations:
+        print("Cameras: not read yet (`lazyrate index` reads them)")
+        return
+    camera_counts = Counter(location.camera or NO_CAMERA_LABEL for location in locations)
+    lens_counts_by_camera: dict[str, Counter[str]] = {camera: Counter() for camera in camera_counts}
+    for location in locations:
+        if location.lens:
+            lens_counts_by_camera[location.camera or NO_CAMERA_LABEL][location.lens] += 1
+    lens_name_lengths = [
+        len(lens) + LENS_INDENT_WIDTH
+        for lens_counts in lens_counts_by_camera.values()
+        for lens, _ in lens_counts.most_common(MAX_LENSES_PER_CAMERA)
+    ]
+    name_width = min(CAMERA_NAME_MAX_WIDTH, max([len(camera) for camera in camera_counts] + lens_name_lengths))
+    print("Cameras (filter: /camera:NAME, e.g. camera:nikon, camera:phone):")
+    for camera, count in camera_counts.most_common():
+        print(f"  {camera[:name_width]:<{name_width}} {count:>7,}")
+        print_lens_counts(lens_counts_by_camera[camera], indent_width=name_width)
+
+
+def print_lens_counts(lens_counts: Counter[str], *, indent_width: int) -> None:
+    shown_lenses = lens_counts.most_common(MAX_LENSES_PER_CAMERA)
+    for lens, count in shown_lenses:
+        lens_width = indent_width - LENS_INDENT_WIDTH
+        print(f"  {' ' * LENS_INDENT_WIDTH}{lens[:lens_width]:<{lens_width}} {count:>7,}")
+    hidden_lens_count = len(lens_counts) - len(shown_lenses)
+    if hidden_lens_count:
+        print(f"  {' ' * LENS_INDENT_WIDTH}… {hidden_lens_count} more lenses")
 
 
 def print_learning_report(result: LearningResult, store: RatingStore) -> None:

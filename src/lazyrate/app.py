@@ -22,6 +22,7 @@ from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical
 from textual.geometry import Size
 from textual.message import Message
+from textual.widget import Widget
 from textual.widgets import Footer, Label, ProgressBar, Static
 from textual.worker import get_current_worker
 from textual_image.widget import get_cell_size
@@ -103,7 +104,6 @@ if TYPE_CHECKING:
     from textual import events
     from textual.binding import BindingType
     from textual.timer import Timer
-    from textual.widget import Widget
 
     from lazyrate.embeddings import EmbeddingMatrix, ImageEmbedder
     from lazyrate.geo_map import MapPoint, RenderedMap
@@ -271,6 +271,46 @@ class PanePosition:
     y_ratio: float
 
 
+class PaneDivider(Widget):
+    """The line between the photos and the right pane; dragging it with the mouse sets the pane's width."""
+
+    DEFAULT_CSS = """
+    PaneDivider { width: 1; height: 1fr; color: $panel; }
+    PaneDivider:hover, PaneDivider.-dragging { color: $accent; }
+    """
+
+    class Dragged(Message):
+        """The mouse, button held, is at screen column ``screen_x``."""
+
+        def __init__(self, *, screen_x: int) -> None:
+            super().__init__()
+            self.screen_x = screen_x
+
+    class Released(Message):
+        pass
+
+    def render(self) -> Text:
+        return Text("\n".join("▕" * self.size.height))
+
+    def on_mouse_down(self, event: events.MouseDown) -> None:
+        event.stop()
+        self.add_class("-dragging")
+        self.capture_mouse()
+
+    def on_mouse_move(self, event: events.MouseMove) -> None:
+        if not self.has_class("-dragging"):
+            return
+        self.post_message(self.Dragged(screen_x=event.screen_x))
+
+    def on_mouse_up(self, event: events.MouseUp) -> None:
+        if not self.has_class("-dragging"):
+            return
+        event.stop()
+        self.remove_class("-dragging")
+        self.release_mouse()
+        self.post_message(self.Released())
+
+
 class MapPane(Container):
     """The right pane's image box. While it shows the map: the mouse wheel zooms, dragging pans, a click selects the
     photo under the mouse (or centers the map there)."""
@@ -412,6 +452,10 @@ class ImageRaterApp(App[None]):
     DEFAULT_SORT_ORDER = SortOrder.RATING
     EXPORT_OPTIONS_SETTING_KEY = "export_options"
     SIDE_PANE_SETTING_KEY = "side_pane"
+    SIDEBAR_WIDTH_SETTING_KEY = "sidebar_columns"
+    WIDE_SIDEBAR_WIDTH_SETTING_KEY = "wide_sidebar_columns"
+    MIN_SIDEBAR_COLUMNS = 24
+    MIN_PHOTO_AREA_COLUMNS = 40
     SECTION_LIST_MAX_LINES = 9
     SECTION_LABEL_WIDTH = 20
     PREVIEW_EDGE_STEP_PX = 256
@@ -452,7 +496,7 @@ class ImageRaterApp(App[None]):
     .thumbnail-image-box { height: 1fr; align: center middle; }
     .thumbnail-image { width: auto; height: auto; }
     .thumbnail-label { width: 100%; height: 1; content-align: center middle; }
-    #sidebar { width: 34; border-left: vkey $panel; padding: 0 1; }
+    #sidebar { width: 34; padding: 0 1; }
     #sidebar Static { margin-bottom: 1; }
     #info { text-wrap: nowrap; text-overflow: ellipsis; }
     #side-preview { height: 1fr; align: center middle; display: none; }
@@ -484,8 +528,8 @@ class ImageRaterApp(App[None]):
         Binding("left,h", "move(-1)", "Prev", show=False),
         Binding("down,j", "move_row(1)", "Down", show=False),
         Binding("up,k", "move_row(-1)", "Up", show=False),
-        Binding("pagedown", "move_page(1)", "Page down", show=False),
-        Binding("pageup", "move_page(-1)", "Page up", show=False),
+        Binding("pagedown,ctrl+f,ctrl+d", "move_page(1)", "Page down", show=False),
+        Binding("pageup,ctrl+b,ctrl+u", "move_page(-1)", "Page up", show=False),
         Binding("J,right_square_bracket,full_stop", "move_section(1)", "Section ↓", key_display="J"),
         Binding("K,left_square_bracket,comma", "move_section(-1)", "Section ↑", key_display="K"),
         Binding("home,ctrl+up,ctrl+k", "move_to_start", "First", show=False),
@@ -589,6 +633,8 @@ class ImageRaterApp(App[None]):
         """``i`` in the grid opened the full view; leaving the zoom returns to the grid."""
         self._full_resolution_path: Path | None = None
         self._full_resolution_image: Image.Image | None = None
+        self._sidebar_columns_by_key: dict[str, int] = {}
+        """Widths the right pane was dragged to, per setting key; unset: the stylesheet's (34 columns, or half)."""
         self._photo_details: dict[str, PhotoDetails | None] = {}
         """Header metadata per relative path (``None``: none readable), filled on demand for the info panel."""
         self._pending_details_path: str | None = None
@@ -599,6 +645,7 @@ class ImageRaterApp(App[None]):
                 yield PhotoWidget(id="preview")
                 yield Static("", id="placeholder")
             yield Container(id="grid")
+            yield PaneDivider(id="pane-divider")
             with Vertical(id="sidebar"):
                 with MapPane(id="side-preview"):
                     yield PhotoWidget(id="side-preview-image")
@@ -614,6 +661,10 @@ class ImageRaterApp(App[None]):
         self._session.set_rating_file_error_handler(self._report_rating_file_error_from_thread)
         self._session.set_sort_order(self.DEFAULT_SORT_ORDER)
         self._session.move_to_first_unrated()
+        for setting_key in (self.SIDEBAR_WIDTH_SETTING_KEY, self.WIDE_SIDEBAR_WIDTH_SETTING_KEY):
+            saved_columns = self._session.load_setting(setting_key)
+            if saved_columns is not None and saved_columns.isdigit():
+                self._sidebar_columns_by_key[setting_key] = int(saved_columns)
         saved_side_pane_mode = self._session.load_setting(self.SIDE_PANE_SETTING_KEY)
         if saved_side_pane_mode in set(SidePaneMode):
             self._side_pane_mode = SidePaneMode(saved_side_pane_mode)
@@ -639,9 +690,34 @@ class ImageRaterApp(App[None]):
         self.call_from_thread(self.notify, message, severity="warning", timeout=6, markup=False)
 
     def on_resize(self) -> None:
+        self._schedule_view_refresh()
+
+    def on_pane_divider_dragged(self, message: PaneDivider.Dragged) -> None:
+        """The right pane gets the columns right of the mouse, leaving both sides a usable width."""
+        max_sidebar_columns = max(self.MIN_SIDEBAR_COLUMNS, self.size.width - self.MIN_PHOTO_AREA_COLUMNS)
+        sidebar_columns = max(
+            self.MIN_SIDEBAR_COLUMNS, min(max_sidebar_columns, self.size.width - message.screen_x - 1)
+        )
+        self._sidebar_columns_by_key[self._sidebar_width_setting_key] = sidebar_columns
+        self.query_one("#sidebar").styles.width = sidebar_columns
+        self._schedule_view_refresh()
+
+    def on_pane_divider_released(self, _message: PaneDivider.Released) -> None:
+        sidebar_columns = self._sidebar_columns_by_key.get(self._sidebar_width_setting_key)
+        if sidebar_columns is not None:
+            self._session.save_setting(key=self._sidebar_width_setting_key, value=str(sidebar_columns))
+
+    def _schedule_view_refresh(self) -> None:
+        """Re-lay out grid and images once the size stops changing (window resize, pane dragged)."""
         if self._view_refresh_timer is not None:
             self._view_refresh_timer.stop()
         self._view_refresh_timer = self.set_timer(self.RESIZE_DEBOUNCE_SECONDS, self._refresh_all)
+
+    @property
+    def _sidebar_width_setting_key(self) -> str:
+        """The narrow info pane and the wide preview / map pane keep their own width."""
+        is_wide = self._is_side_preview_shown or self._is_side_map_shown
+        return self.WIDE_SIDEBAR_WIDTH_SETTING_KEY if is_wide else self.SIDEBAR_WIDTH_SETTING_KEY
 
     # ----------------------------------------------------------------- actions
 
@@ -1506,9 +1582,12 @@ class ImageRaterApp(App[None]):
     def _apply_view_mode(self) -> None:
         self.query_one("#viewer").display = not self._is_grid_shown
         self.query_one("#grid").display = self._is_grid_shown
-        self.query_one("#sidebar").display = not self._is_full_view
+        sidebar = self.query_one("#sidebar")
+        sidebar.display = not self._is_full_view
+        self.query_one("#pane-divider").display = not self._is_full_view
         self.query_one(Footer).display = not self._is_full_view
-        self.query_one("#sidebar").set_class(self._is_side_preview_shown or self._is_side_map_shown, "-preview")
+        sidebar.set_class(self._is_side_preview_shown or self._is_side_map_shown, "-preview")
+        sidebar.styles.width = self._sidebar_columns_by_key.get(self._sidebar_width_setting_key)
 
     def _move_to_next_unrated(self) -> None:
         if not self._session.move_to_next_unrated():

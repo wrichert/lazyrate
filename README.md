@@ -138,7 +138,7 @@ kitty, WezTerm); others get Sixel or block characters.
 ```sh
 lazyrate ~/Pictures/2025                       # rate (TUI)
 lazyrate                                       # ... the current folder (also for stats, classify, search, map)
-lazyrate stats ~/Pictures/2025                 # counts per rating (and photos no longer on disk)
+lazyrate stats ~/Pictures/2025                 # counts per rating, cameras and lenses, photos no longer on disk
 lazyrate prune ~/Pictures/2025 [--dry-run]     # forget photos no longer on disk (rating, metadata, AI index)
 lazyrate export ~/Pictures/2025 ~/calendar --min-rating 4 [--flat] [--symlink] [--dry-run]  # 4 and 5 stars
 lazyrate export ~/Pictures/2025 ~/maybe --rating 3            # exactly 3 stars (repeatable; 0 = rejected)
@@ -169,7 +169,7 @@ lazyrate ~/Pictures/2025 --no-ai               # TUI without AI even if installe
 | `→` `l` `space` / `←` `h` | next / previous |
 | `i` | 100 % view to check focus: arrows / `hjkl` pan, `space` next photo (same spot), `i` / `esc` back |
 | `↓` `↑` | next / previous (grid: row) |
-| `pgdn` `pgup` | jump 10 (grid: page) |
+| `pgdn` `pgup` (Mac: `fn ↓` `fn ↑`), `ctrl+f` `ctrl+b`, `ctrl+d` `ctrl+u` | jump 10 (grid: a page down / up) |
 | `ctrl+↑` `ctrl+↓` (or `ctrl+k` `ctrl+j`, `home` `end`) | first / last |
 | `J` / `K` | next / previous section (folder, rating, month or duplicate group, depending on sort); also `]` `.` / `[` `,` |
 | `n` | next unrated |
@@ -181,6 +181,7 @@ lazyrate ~/Pictures/2025 --no-ai               # TUI without AI even if installe
 | `enter` | full view of the image (nothing else on screen); `enter` or `esc` returns to the previous view |
 | `p` | grid: switch the right pane between a large preview of the highlighted image and the metadata (remembered) |
 | `m` | switch the right pane to a map of the photos in the view (or the search matches), current photo in red |
+| mouse | drag the line left of the right pane to resize it; the narrow info pane and the wide preview / map pane each keep their width |
 | `+` `-` `*` | map: zoom in / out (also the mouse wheel), fit all photos again; shift+arrows or dragging pan; clicking a dot selects its photo |
 | `M` | open that map in the browser |
 | `d` | toggle duplicates mode (each group is a section) |
