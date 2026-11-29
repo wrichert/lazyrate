@@ -1,8 +1,8 @@
 # lazyrate
 
 [![CI](https://github.com/wrichert/lazyrate/actions/workflows/ci.yml/badge.svg)](https://github.com/wrichert/lazyrate/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/lazyrate)](https://pypi.org/project/lazyrate/)
-[![Python](https://img.shields.io/pypi/pyversions/lazyrate)](https://pypi.org/project/lazyrate/)
+[![PyPI](https://img.shields.io/pypi/v/lazyrate?cacheSeconds=3600)](https://pypi.org/project/lazyrate/)
+[![Python](https://img.shields.io/pypi/pyversions/lazyrate?cacheSeconds=3600)](https://pypi.org/project/lazyrate/)
 
 Terminal UI to rate thousands of photos fast and keep only the best ones (e.g. for a year calendar).
 
