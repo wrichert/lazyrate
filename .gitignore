@@ -11,3 +11,4 @@ wheels/
 
 .lazyrate.sqlite*
 .lazyrate-map.html
+.DS_Store
