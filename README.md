@@ -1,5 +1,9 @@
 # lazyrate
 
+[![CI](https://github.com/wrichert/lazyrate/actions/workflows/ci.yml/badge.svg)](https://github.com/wrichert/lazyrate/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/lazyrate)](https://pypi.org/project/lazyrate/)
+[![Python](https://img.shields.io/pypi/pyversions/lazyrate)](https://pypi.org/project/lazyrate/)
+
 Terminal UI to rate thousands of photos fast and keep only the best ones (e.g. for a year calendar).
 
 ## Why
@@ -13,7 +17,7 @@ terminal, ratings saved instantly in a small database next to the photos. Afterw
 5-star ones, only the unrated), weed out near duplicates, and export the keepers to a separate folder. Your photos
 themselves are never touched.
 
-![lazyrate grid view, sorted by rating with one section per star level](docs/screenshot.png)
+![lazyrate grid view, sorted by rating with one section per star level](https://raw.githubusercontent.com/wrichert/lazyrate/main/docs/screenshot.png)
 
 <sub>Screenshot taken headless with generated demo images, so the thumbnails use the block-character fallback. In
 terminals with a graphics protocol (Ghostty, Kitty, WezTerm, iTerm2) they are shown at full resolution.</sub>
@@ -23,7 +27,7 @@ terminals with a graphics protocol (Ghostty, Kitty, WezTerm, iTerm2) they are sh
 | You want to … | lazyrate helps by … |
 | --- | --- |
 | **Pick the 12 best photos of the year for a calendar** (or 50 for a photo book) | fast one-key rating, review only the ★★★★★, one section per month, export the keepers |
-| **Clean up a phone camera roll** | grouping bursts and near duplicates (`b` keeps one), AI suggests rejecting screenshots, receipts and pocket shots, `Y` rejects them in one go |
+| **Clean up a phone camera roll** | grouping bursts and near duplicates (`B` keeps the sharpest), AI suggests rejecting screenshots, receipts and documents from the first photo on, `Y` rejects them in one go |
 | **Curate a trip album or slideshow** | sort by date taken, rate, export ≥ ★★★★ by copy or symlink, flat or with folders |
 | **Find that one photo** | AI text search: `/` → "dog in snow" |
 | **Show all photos from one trip or place** | GPS search, works without AI: `/` → "madeira", "lisbon", "portugal", or `@32.75,-16.95 50km`; one section per town |
@@ -95,8 +99,10 @@ flowchart TD
 - Review any rating bucket (unrated, rejected, ≥ N stars, any combination) in single view or as a thumbnail grid
 - Export from the app (`E`) or the shell, by copy or symlink, flat or with sub folders
 - Choose which file formats take part (photos incl. RAW on by default; videos off unless you enable them)
-- Optional AI: suggested ratings learned from **your own** ratings (rejected 0 and 1–5 stars), "rate where it learns
-  most", text search ("beach sunset"), best-of-burst hints — all local, nothing is uploaded
+- Sharpest shot of each burst marked `best?` (`B` keeps it)
+- Optional AI: receipts, screenshots and documents suggested for rejection from the first photo on; suggested
+  ratings learned from **your own** ratings (rejected 0 and 1–5 stars), "rate where it learns most", text search
+  ("beach sunset") — all local, nothing is uploaded
 - Progress bars for everything that runs in the background
 
 ## Quick start
@@ -104,20 +110,27 @@ flowchart TD
 Try it without cloning or installing anything (needs [uv](https://docs.astral.sh/uv/)):
 
 ```sh
-uvx --from git+https://github.com/wrichert/lazyrate lazyrate ~/Pictures/2025
+uvx lazyrate ~/Pictures/2025
 # with AI suggestions and search (~600 MB torch + 605 MB CLIP model on first start; ~400 photos/s on Apple GPUs):
-uvx --from 'lazyrate[ml] @ git+https://github.com/wrichert/lazyrate' lazyrate ~/Pictures/2025
+uvx --from 'lazyrate[ml]' lazyrate ~/Pictures/2025
 ```
 
 ## Install
 
 ```sh
-uv tool install git+https://github.com/wrichert/lazyrate   # then: lazyrate ~/Pictures/2025
-uv tool install 'lazyrate[ml] @ git+https://github.com/wrichert/lazyrate'   # same, with AI
-uv tool upgrade lazyrate                                    # later, to update
+uv tool install lazyrate              # or: pipx install lazyrate        then: lazyrate ~/Pictures/2025
+uv tool install 'lazyrate[ml]'        # or: pipx install 'lazyrate[ml]'  same, with AI
+uv tool upgrade lazyrate              # later, to update
+# the latest development version
+uv tool install 'lazyrate[ml] @ git+https://github.com/wrichert/lazyrate'
 # or, from a checkout
 uv sync && uv run lazyrate ~/Pictures/2025              # add --extra ml for the AI features
 ```
+
+Needs Python 3.12+ (uv installs it if missing) and a terminal; macOS and Linux. Without AI the install is about
+60 MB. The AI extra adds torch and open_clip (~600 MB), and the first start with AI downloads the CLIP model
+(605 MB, kept in `~/.cache/huggingface`). Photos look best in terminals with the kitty graphics protocol (Ghostty,
+kitty, WezTerm); others get Sixel or block characters.
 
 ## Usage
 
@@ -128,6 +141,7 @@ lazyrate stats ~/Pictures/2025                 # counts per rating (and photos n
 lazyrate prune ~/Pictures/2025 [--dry-run]     # forget photos no longer on disk (rating, metadata, AI index)
 lazyrate export ~/Pictures/2025 ~/calendar --min-rating 4 [--flat] [--symlink] [--dry-run]  # 4 and 5 stars
 lazyrate export ~/Pictures/2025 ~/maybe --rating 3            # exactly 3 stars (repeatable; 0 = rejected)
+lazyrate list ~/Pictures/2025 --rating 0       # paths of the rejects, relative to the folder (-0 for xargs -0)
 lazyrate rate ~/Pictures/2025 --db ~/ratings.sqlite   # keep the DB elsewhere (e.g. read-only folder)
 lazyrate classify ~/Pictures/2025              # AI: index, learn from your ratings, report accuracy + suggestions
 lazyrate search ~/Pictures/2025 madeira        # all photos taken in Madeira (GPS), grouped by town
@@ -177,7 +191,7 @@ lazyrate ~/Pictures/2025 --no-ai               # TUI without AI even if installe
 | `r` | rescan folder |
 | `y` | AI: accept the suggested rating of this photo |
 | `Y` | AI: accept the suggestions of all unrated photos in the section (one undo step) |
-| `B` | AI, duplicates mode: keep the suggested best of the group, reject the rest |
+| `B` | duplicates mode: keep the suggested best of the group (the sharpest of those the AI rates highest), reject the rest |
 | `/` | search by place (`madeira`), coordinates (`@32.75,-16.95 50km`) or, with AI, content (`beach sunset`, `beach madeira`); `esc` ends the search |
 | `L` | AI: retrain now (otherwise automatic every 10 ratings) |
 | `?` | help |
@@ -189,6 +203,12 @@ differ in ≤ 10 bits and they were taken ≤ 15 minutes apart (EXIF capture tim
 catches bursts, re-saved and resized copies; it misses the same scene with a different crop or zoom.
 Indexing takes about 3–7 ms per photo, runs in the background on start, and is reused on later runs
 (recomputed only for changed files).
+
+The same pass measures **sharpness** (edge contrast of the sharpest region, so a sharp face before a blurred
+background counts as sharp). It marks the sharpest shot of each group `best?`, and `B` keeps it; with AI
+suggestions, the sharpest of the shots the AI rates highest. Sharpness only compares shots of the same scene: across
+different photos it mostly measures how much texture there is (a calm sea or fog scores low though in focus), so
+lazyrate does not flag single photos as blurry. For that, `i` shows the photo at 100 %.
 
 ### Sections
 
@@ -314,6 +334,13 @@ Both are small linear models (numpy, retrained in well under a second) with clas
 photos are not drowned by 2,000 three-star ones. Unrated photos are never used as training data. Suggestions appear
 once you have rejected 10 and starred 10 photos; star suggestions after 30 starred photos.
 
+**One-offs from the first photo on.** Receipts, documents, screenshots, signs, whiteboards and tickets are found
+without any rating: CLIP compares each photo with short descriptions of these and of ordinary photo scenes
+(people, landscapes, streets, food, ...). From 95 % they are suggested for rejection, shown as
+`rejected? document 99%`. On a test folder of 446 holiday photos none was flagged (the highest scored 90 %), while
+photographed receipts and documents scored 100 %. Once your reject model is ready it decides; the `document` label
+stays where both agree.
+
 #### Getting the AI to rate your photos
 
 1. Wait until the **Reading image content** progress bar is done (first start only).
@@ -328,10 +355,11 @@ once you have rejected 10 and starred 10 photos; star suggestions after 30 starr
 
 #### What you see
 
-- Unrated thumbnails show a ghost label: `★★★★? 80%`, `rejected? 92%`, `keeper? 70%` (stars not learned yet).
+- Unrated thumbnails show a ghost label: `★★★★? 80%`, `rejected? 92%`, `rejected? document 99%` (receipt,
+  screenshot, ...), `keeper? 70%` (stars not learned yet).
 - `s` adds two sorts: **suggested rating** (best suggestions first, surest rejects together — `Y` rejects them in one
   go) and **most informative** (the photos the model is least sure about first: rating these teaches it the most).
-- In duplicates mode the member with the best predicted rating is marked `best?`; `B` keeps it.
+- In duplicates mode the sharpest of the members with the best predicted rating is marked `best?`; `B` keeps it.
 - Your ratings always win: suggestions are stored separately and nothing is rated without a key press.
 - `lazyrate stats` / `classify` report cross-validated accuracy, e.g. "within ±1 star 87%", so you can judge
   how much to trust it. Expect reject suggestions to be very good and exact stars to be a matter of taste (±1).
@@ -340,7 +368,8 @@ once you have rejected 10 and starred 10 photos; star suggestions after 30 starr
 
 **Year calendar (12 photos out of thousands)**
 
-1. `d`: go through the duplicate groups, `b` (or `B` with AI) on the best shot of each burst; `d` again to leave.
+1. `d`: go through the duplicate groups, `b` on the shot you want, or `B` to keep the one marked `best?`;
+   `d` again to leave.
 2. `v` until the view is **unrated**, go through quickly: `x` reject, `3` "maybe", `4`/`5` good.
    With AI: after ~20 ratings switch the sort to **suggested rating** and accept whole sections with `Y`.
 3. View **≥ ★★★★** in the grid, `p` for a large preview or `enter` for full view, promote the best to `5`.
@@ -374,6 +403,21 @@ From the shell: `lazyrate search ROOT "birthday cake"`.
 `/camera:phone` (or `/camera:nikon`, `/camera:"z 6" 2024`): those photos by month; add a place or a description
 to narrow any search, e.g. `/madeira camera:nikon`. From the shell: `lazyrate search "camera:phone 2024-08"`.
 
+**Delete the rejects from the folder you copied from**
+
+You rated a copy (e.g. `~/Pictures/2025`, copied from `~/phone-backup` with rsync) and want the rejects gone in the
+original too. `lazyrate list` prints the rejected photos' paths relative to the rated folder, which are the same
+paths in the copy's source:
+
+```sh
+cd ~/phone-backup
+lazyrate list ~/Pictures/2025 --rating 0 -0 | xargs -0 ls -l   # look first
+lazyrate list ~/Pictures/2025 --rating 0 -0 | xargs -0 trash   # to the Trash (macOS 15+; Linux: gio trash)
+```
+
+`-0` separates the paths by NUL, so names with spaces are safe. RAW+JPEG pairs are listed with both files. Only
+photos still in the rated folder are listed.
+
 **Trip album from a mixed archive**
 
 1. `/madeira` (or `/@32.75,-16.95 60km`): every photo taken there, one section per town; `m` shows them on a map.
@@ -387,6 +431,10 @@ uv sync
 uv run pytest
 uv run ruff check . && uv run ruff format .
 ```
+
+CI runs lint and tests on macOS and Linux with Python 3.12 and 3.13. To release: bump `version` in
+`pyproject.toml`, add a section to `CHANGELOG.md`, commit, then `git tag v0.2.0 && git push --tags`. The release
+workflow tests, publishes to PyPI (trusted publishing) and creates the GitHub release with the changelog section.
 
 ## Disclaimer
 

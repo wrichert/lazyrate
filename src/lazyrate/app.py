@@ -60,6 +60,7 @@ from lazyrate.learning import (
 )
 from lazyrate.locations import LocationReader, PlaceIndex
 from lazyrate.media import scan_media_files
+from lazyrate.one_offs import OneOffDetector
 from lazyrate.pace import RatingPace, describe_pace
 from lazyrate.preview import (
     DisplayTarget,
@@ -97,6 +98,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    import numpy as np
     from PIL import Image
     from textual import events
     from textual.binding import BindingType
@@ -192,7 +194,8 @@ def build_suggestion_text(suggestion: Suggestion) -> Text:
     if suggested_rating is None:
         return Text(f"keeper?{confidence_text}", style="italic dim")
     if suggested_rating == REJECTED:
-        return Text(f"rejected?{confidence_text}", style="italic red")
+        reason_text = "" if suggestion.reason is None else f" {suggestion.reason}"
+        return Text(f"rejected?{reason_text}{confidence_text}", style="italic red")
     return Text(f"{'★' * suggested_rating}?{confidence_text}", style="italic dim yellow")
 
 
@@ -514,7 +517,7 @@ class ImageRaterApp(App[None]):
         Binding("enter", "toggle_full_view", "Full view", show=False),
         Binding("escape", "escape", "Back", show=False),
         Binding("Y", "accept_section_suggestions", "Accept section", show=False),
-        Binding("B", "keep_suggested_best", "Keep AI best", show=False),
+        Binding("B", "keep_suggested_best", "Keep best", show=False),
         Binding("L", "retrain", "Retrain", show=False),
         Binding("E", "export", "Export"),
         Binding("X", "choose_rating_files", "XMP", show=False),
@@ -551,6 +554,8 @@ class ImageRaterApp(App[None]):
         self._database_path = database_path
         self._embedder_factory = embedder_factory
         self._embedder: ImageEmbedder | None = None
+        self._one_off_probabilities: np.ndarray | None = None
+        """Per row of the embedding matrix: probability of a receipt, screenshot, ... (see lazyrate.one_offs)."""
         self._embedding_matrix: EmbeddingMatrix | None = None
         self._learning_result: LearningResult | None = None
         self._learning_error: str | None = None
@@ -934,7 +939,7 @@ class ImageRaterApp(App[None]):
             return
         best_index = self._session.find_suggested_best_index(section_position.section)
         if best_index is None:
-            self.notify("No suggestions for this group yet", timeout=3)
+            self.notify("Nothing to compare in this group yet", timeout=3)
             return
         self._session.move_to(best_index)
         self.action_keep_best_of_group()
@@ -1209,6 +1214,7 @@ class ImageRaterApp(App[None]):
                             modified_timestamp_utc=media_file.modified_timestamp_utc,
                             difference_hash=signature.difference_hash,
                             capture_timestamp=signature.capture_timestamp,
+                            sharpness=signature.sharpness,
                         )
                     )
                     if len(batch) >= self.FINGERPRINT_BATCH_SIZE or done_count == len(pending_files):
@@ -1324,7 +1330,8 @@ class ImageRaterApp(App[None]):
         if worker.is_cancelled:
             return
         embedding_matrix = build_current_embedding_matrix(files=self._session.all_files, embeddings=embeddings)
-        self.call_from_thread(self._handle_embeddings_ready, embedding_matrix)
+        one_off_probabilities = OneOffDetector.build(embedder).score(embedding_matrix.vectors)
+        self.call_from_thread(self._handle_embeddings_ready, embedding_matrix, one_off_probabilities)
 
     def _load_embedder(self) -> ImageEmbedder | None:
         """Worker thread. Loading CLIP can fail in many ways (download, torch backend), so report them all."""
@@ -1353,8 +1360,9 @@ class ImageRaterApp(App[None]):
         self.notify(message, severity="warning", timeout=8, markup=False)
         self._refresh_sidebar()
 
-    def _handle_embeddings_ready(self, embedding_matrix: EmbeddingMatrix) -> None:
+    def _handle_embeddings_ready(self, embedding_matrix: EmbeddingMatrix, one_off_probabilities: np.ndarray) -> None:
         self._embedding_matrix = embedding_matrix
+        self._one_off_probabilities = one_off_probabilities
         self._start_training()
 
     def _note_rating_changes(self, change_count: int) -> None:
@@ -1369,15 +1377,18 @@ class ImageRaterApp(App[None]):
         self._rating_changes_since_training = 0
         self._start_progress("training", title="Learning from your ratings", total=None)
         self.run_worker(
-            functools.partial(self._train, self._embedding_matrix, self._session.ratings),
+            functools.partial(self._train, self._embedding_matrix, self._session.ratings, self._one_off_probabilities),
             thread=True,
             group="training",
         )
 
-    def _train(self, embedding_matrix: EmbeddingMatrix, ratings: dict[str, int]) -> None:
-        self.call_from_thread(
-            self._handle_learning_result, train_and_predict(embedding_matrix=embedding_matrix, ratings=ratings)
+    def _train(
+        self, embedding_matrix: EmbeddingMatrix, ratings: dict[str, int], one_off_probabilities: np.ndarray | None
+    ) -> None:
+        result = train_and_predict(
+            embedding_matrix=embedding_matrix, ratings=ratings, one_off_probabilities=one_off_probabilities
         )
+        self.call_from_thread(self._handle_learning_result, result)
 
     def _handle_learning_result(self, result: LearningResult) -> None:
         self._is_training = False

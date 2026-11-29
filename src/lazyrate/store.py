@@ -118,7 +118,8 @@ class RatingStore:
             size_bytes INTEGER NOT NULL,
             modified_timestamp_utc REAL NOT NULL,
             difference_hash INTEGER,
-            capture_timestamp REAL
+            capture_timestamp REAL,
+            sharpness REAL
         );
         CREATE TABLE IF NOT EXISTS embeddings (
             relative_path TEXT NOT NULL,
@@ -156,6 +157,7 @@ class RatingStore:
         self._connection.execute("PRAGMA synchronous=NORMAL")
         self._connection.executescript(self._SCHEMA)
         self._add_photo_metadata_columns()
+        self._add_sharpness_column()
         self._connection.commit()
 
     def __repr__(self) -> str:
@@ -201,7 +203,7 @@ class RatingStore:
 
     def load_fingerprints(self) -> dict[str, Fingerprint]:
         rows = self._connection.execute(
-            "SELECT relative_path, size_bytes, modified_timestamp_utc, difference_hash, capture_timestamp "
+            "SELECT relative_path, size_bytes, modified_timestamp_utc, difference_hash, capture_timestamp, sharpness "
             "FROM fingerprints"
         ).fetchall()
         return {
@@ -211,15 +213,16 @@ class RatingStore:
                 modified_timestamp_utc=modified_timestamp_utc,
                 difference_hash=None if difference_hash is None else to_unsigned_64_bit(difference_hash),
                 capture_timestamp=capture_timestamp,
+                sharpness=sharpness,
             )
-            for relative_path, size_bytes, modified_timestamp_utc, difference_hash, capture_timestamp in rows
+            for relative_path, size_bytes, modified_timestamp_utc, difference_hash, capture_timestamp, sharpness in rows
         }
 
     def save_fingerprints(self, fingerprints: Iterable[Fingerprint]) -> None:
         self._connection.executemany(
             "INSERT OR REPLACE INTO fingerprints "
-            "(relative_path, size_bytes, modified_timestamp_utc, difference_hash, capture_timestamp) "
-            "VALUES (?, ?, ?, ?, ?)",
+            "(relative_path, size_bytes, modified_timestamp_utc, difference_hash, capture_timestamp, sharpness) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
             [
                 (
                     fingerprint.relative_path,
@@ -227,6 +230,7 @@ class RatingStore:
                     fingerprint.modified_timestamp_utc,
                     None if fingerprint.difference_hash is None else to_signed_64_bit(fingerprint.difference_hash),
                     fingerprint.capture_timestamp,
+                    fingerprint.sharpness,
                 )
                 for fingerprint in fingerprints
             ],
@@ -367,6 +371,12 @@ class RatingStore:
         for column_name, column_type in missing_columns:
             self._connection.execute(f"ALTER TABLE locations ADD COLUMN {column_name} {column_type}")
         self._connection.execute("DELETE FROM locations")
+
+    def _add_sharpness_column(self) -> None:
+        """Databases from before sharpness was measured; their fingerprints are recomputed once (see the session)."""
+        column_names = {row[1] for row in self._connection.execute("PRAGMA table_info(fingerprints)").fetchall()}
+        if "sharpness" not in column_names:
+            self._connection.execute("ALTER TABLE fingerprints ADD COLUMN sharpness REAL")
 
     def _switch_to_write_ahead_log(self) -> None:
         """WAL mode is stored in the file, so usually only a new database switches. Switching ignores the busy

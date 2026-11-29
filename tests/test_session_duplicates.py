@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from PIL import Image, ImageFilter
 
 from lazyrate.fingerprints import Fingerprint, compute_image_signature
 from lazyrate.media import scan_media_files
@@ -37,7 +38,11 @@ def index_all(session: RatingSession, store: RatingStore) -> None:
 
 def _signature_fields(path: Path) -> dict[str, int | float | None]:
     signature = compute_image_signature(path)
-    return {"difference_hash": signature.difference_hash, "capture_timestamp": signature.capture_timestamp}
+    return {
+        "difference_hash": signature.difference_hash,
+        "capture_timestamp": signature.capture_timestamp,
+        "sharpness": signature.sharpness,
+    }
 
 
 @pytest.fixture
@@ -196,3 +201,22 @@ def test_stale_fingerprints_are_ignored(burst_root: Path, store: RatingStore, bu
     assert [media_file.relative_path for media_file in reopened_session.find_files_missing_fingerprints()] == [
         "burst/beach.jpg"
     ]
+
+
+def test_sharpest_shot_is_the_best_of_a_burst(burst_root: Path, store: RatingStore) -> None:
+    blurred_path = burst_root / "burst" / "forest_1.jpg"  # textured, unlike the smooth sunrise gradients
+    with Image.open(blurred_path) as photo:
+        photo.filter(ImageFilter.GaussianBlur(3)).save(blurred_path, exif=photo.getexif())
+    session = RatingSession(scan_result=scan_media_files(burst_root), store=store)
+    index_all(session, store)
+    session.set_duplicates_mode(is_duplicates_mode=True)
+    forest_section = next(
+        section
+        for section in session.sections
+        if session.visible_files[section.start_index].relative_path.startswith("burst/forest")
+    )
+
+    best_index = session.find_suggested_best_index(forest_section)
+
+    assert best_index is not None
+    assert session.visible_files[best_index].relative_path == "burst/forest_2.jpg"

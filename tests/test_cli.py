@@ -189,3 +189,35 @@ def test_search_by_camera_and_date_narrows_a_place_search(tmp_path: Path, capsys
     assert "phone.jpg" not in nikon_output
     assert date_exit_code == 0
     assert "DSC_0001.NEF" in date_output  # taken 2024-08-15 (the fake RAW's EXIF date)
+
+
+def test_list_prints_relative_paths_of_the_selected_rating(
+    photo_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = RatingStore(photo_root / RatingStore.DEFAULT_FILE_NAME)
+    store.set_rating(relative_path="2023/sub/c.png", rating=0)
+    store.set_rating(relative_path="2023/a.jpg", rating=0)
+    store.set_rating(relative_path="2024/d.jpg", rating=4)
+    store.set_rating(relative_path="gone.jpg", rating=0)
+    store.close()
+
+    exit_code = main(["list", str(photo_root), "--rating", "0"])
+
+    assert exit_code == 0
+    assert capsys.readouterr().out == "2023/a.jpg\n2023/sub/c.png\n"
+
+
+def test_list_can_separate_paths_by_nul(photo_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    store = RatingStore(photo_root / RatingStore.DEFAULT_FILE_NAME)
+    store.set_rating(relative_path="2023/a.jpg", rating=5)
+    store.set_rating(relative_path="2024/d.jpg", rating=4)
+    store.close()
+
+    main(["list", str(photo_root), "--min-rating", "4", "-0"])
+
+    assert capsys.readouterr().out == "2023/a.jpg\x002024/d.jpg\x00"
+
+
+def test_list_needs_a_rating_selection(photo_root: Path) -> None:
+    with pytest.raises(SystemExit):
+        main(["list", str(photo_root)])

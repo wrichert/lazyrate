@@ -34,6 +34,8 @@ class Suggestion:
 
     junk_probability: float
     star_probabilities: tuple[float, ...] | None
+    reason: str | None = None
+    """Why it is suggested for rejection, if known (``document`` for receipts, screenshots and the like)."""
     JUNK_THRESHOLD = 0.5
 
     @property

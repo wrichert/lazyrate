@@ -178,6 +178,9 @@ class RatingSession:
     """
 
     MAX_UNDO_DEPTH = 1000
+    BEST_OF_GROUP_STAR_TOLERANCE = 0.5
+    """Group members the AI rates within this many expected stars of the top one are equally good; the sharpest
+    of them is the best."""
     RATING_FILE_MODE_SETTING_KEY = "rating_files"
     RAW_FORMATS_OFFERED_SETTING_KEY = "raw_formats_offered"
     """Set once RAW formats were switched on for a saved format selection from before RAW previews existed."""
@@ -392,15 +395,35 @@ class RatingSession:
         return self._suggestions.get(media_file.relative_path)
 
     def find_suggested_best_index(self, section: Section) -> int | None:
-        """Index of the member with the highest expected rating, if at least two members have suggestions."""
-        scored_indices = [
-            (suggestion.expected_stars, index)
-            for index in range(section.start_index, section.end_index)
+        """Best member of a duplicate group: the sharpest of those the AI rates (nearly) highest, or without AI
+        suggestions the sharpest. Shots of a burst look alike to the AI, so sharpness decides between them.
+        None if fewer than two members can be compared."""
+        member_indices = range(section.start_index, section.end_index)
+        expected_stars_by_index = {
+            index: suggestion.expected_stars
+            for index in member_indices
             if (suggestion := self._suggestions.get(self._visible_files[index].relative_path)) is not None
-        ]
-        if len(scored_indices) < 2:
-            return None
-        return max(scored_indices)[1]
+        }
+        sharpness_by_index = {
+            index: fingerprint.sharpness
+            for index in member_indices
+            if (fingerprint := self._fingerprints.get(self._visible_files[index].relative_path)) is not None
+            and fingerprint.sharpness is not None
+        }
+        if len(expected_stars_by_index) >= 2:
+            top_expected_stars = max(expected_stars_by_index.values())
+            candidate_indices = [
+                index
+                for index, expected_stars in expected_stars_by_index.items()
+                if expected_stars >= top_expected_stars - self.BEST_OF_GROUP_STAR_TOLERANCE
+            ]
+            sharp_candidates = [index for index in candidate_indices if index in sharpness_by_index]
+            if not sharp_candidates:
+                return max(candidate_indices, key=lambda index: expected_stars_by_index[index])
+            return max(sharp_candidates, key=lambda index: sharpness_by_index[index])
+        if len(sharpness_by_index) >= 2:
+            return max(sharpness_by_index, key=lambda index: sharpness_by_index[index])
+        return None
 
     def resolve_path(self, media_file: MediaFile) -> Path:
         return self.root / media_file.relative_path
@@ -512,11 +535,12 @@ class RatingSession:
             self._rating_file_writer.wait_until_written()
 
     def find_files_missing_fingerprints(self) -> list[MediaFile]:
-        """Image files (any enabled state) without an up-to-date fingerprint."""
+        """Image files (any enabled state) without an up-to-date fingerprint, or one from before sharpness was
+        measured."""
         return [
             media_file
             for media_file in self.indexable_files
-            if media_file.extension in PHOTO_EXTENSIONS and media_file.relative_path not in self._fingerprints
+            if media_file.extension in PHOTO_EXTENSIONS and self._needs_fingerprint(media_file.relative_path)
         ]
 
     # -------------------------------------------------------------- navigation
@@ -832,6 +856,12 @@ class RatingSession:
             and location.size_bytes == media_file.size_bytes
             and location.modified_timestamp_utc == media_file.modified_timestamp_utc
         }
+
+    def _needs_fingerprint(self, relative_path: str) -> bool:
+        fingerprint = self._fingerprints.get(relative_path)
+        if fingerprint is None:
+            return True
+        return fingerprint.difference_hash is not None and fingerprint.sharpness is None
 
     def _select_current_fingerprints(self, fingerprints: dict[str, Fingerprint]) -> dict[str, Fingerprint]:
         """Drop fingerprints of files that vanished or changed since they were computed."""

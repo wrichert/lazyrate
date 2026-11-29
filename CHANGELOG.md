@@ -1,0 +1,30 @@
+# Changelog
+
+## 0.1.0 — first release
+
+Rating
+- Terminal UI to rate thousands of photos with single keys: `0`/`x` reject, `1`–`5` stars, undo, auto-advance
+- Single view, full view, thumbnail grid with sections (folder, date, place, rating), 100 % view to check focus
+- Real images in kitty-graphics terminals (Ghostty, kitty, WezTerm), Sixel or block characters elsewhere; prefetched
+  and encoded in the background so flipping through stays fast
+- Rating pace and time left for the unrated photos
+
+Formats and files
+- JPEG, PNG, HEIC, WebP, TIFF and RAW (NEF, CR2, CR3, ARW, RAF, ORF, RW2, DNG, …) through the embedded preview;
+  RAW+JPEG pairs count as one photo
+- Ratings in `.lazyrate.sqlite` next to the photos; optionally also as XMP (sidecars or inside JPEGs) for Lightroom,
+  darktable, digiKam, Capture One; ratings found in files are taken over
+- Photos moved or renamed inside the folder keep their rating; `lazyrate prune` forgets photos that are gone
+
+Finding photos
+- Near-duplicate groups (bursts, resized copies) with the sharpest shot marked `best?`
+- Places from GPS (offline), map pane and browser map, search by place, coordinates, camera, lens and date
+
+AI (optional, `lazyrate[ml]`, all local)
+- CLIP image descriptions; text search ("dog in snow")
+- Receipts, screenshots and documents suggested for rejection from the first photo on
+- Reject and star models learned from your own ratings, with cross-validated accuracy
+
+Command line
+- `rate`, `stats`, `export` (copy or symlink), `list` (paths by rating, e.g. for `xargs -0 trash`), `classify`,
+  `search`, `map`, `prune`

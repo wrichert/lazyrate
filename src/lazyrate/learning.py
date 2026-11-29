@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from lazyrate.embeddings import EmbeddingMatrix, StoredEmbedding, load_image_for_embedding
 from lazyrate.media import PHOTO_EXTENSIONS
-from lazyrate.suggestions import RatingModel, evaluate_rating_model
+from lazyrate.one_offs import OneOffDetector
+from lazyrate.suggestions import RatingModel, Suggestion, evaluate_rating_model
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -19,16 +20,19 @@ if TYPE_CHECKING:
     from lazyrate.embeddings import ImageEmbedder
     from lazyrate.media import MediaFile
     from lazyrate.store import RatingStore
-    from lazyrate.suggestions import ModelEvaluation, ModelReadiness, Suggestion
+    from lazyrate.suggestions import ModelEvaluation, ModelReadiness
 
 EMBEDDING_BATCH_SIZE = 32
 DECODE_WORKER_COUNT = 4
+ONE_OFF_REASON = "document"
+"""Shown with the suggestion, e.g. ``rejected? document 97%``."""
 
 
 @dataclass(frozen=True, slots=True)
 class LearningResult:
     suggestions: dict[str, Suggestion]
-    """For every embedded photo (rated ones too, e.g. to pick the best of a duplicate group)."""
+    """For every embedded photo (rated ones too, e.g. to pick the best of a duplicate group); before the model is
+    ready only for one-offs (receipts, screenshots, ...)."""
     readiness: ModelReadiness
     evaluation: ModelEvaluation | None
     """None while the model is not ready."""
@@ -111,8 +115,14 @@ def compute_embeddings(
     return embedded_count
 
 
-def train_and_predict(*, embedding_matrix: EmbeddingMatrix, ratings: dict[str, int]) -> LearningResult:
-    """Train on the rated embedded photos, evaluate by cross-validation, and predict every embedded photo."""
+def train_and_predict(
+    *, embedding_matrix: EmbeddingMatrix, ratings: dict[str, int], one_off_probabilities: np.ndarray | None = None
+) -> LearningResult:
+    """Train on the rated embedded photos, evaluate by cross-validation, and predict every embedded photo.
+
+    ``one_off_probabilities`` (per matrix row, see :mod:`lazyrate.one_offs`) give rejection suggestions for receipts,
+    screenshots and the like before enough photos are rated, and the reason once the model agrees.
+    """
     labelled_rows = [
         row for row, relative_path in enumerate(embedding_matrix.relative_paths) if relative_path in ratings
     ]
@@ -121,17 +131,45 @@ def train_and_predict(*, embedding_matrix: EmbeddingMatrix, ratings: dict[str, i
         [ratings[embedding_matrix.relative_paths[row]] for row in labelled_rows], dtype=np.int64
     )
     model = RatingModel(features=labelled_features, ratings=labelled_ratings)
+    one_off_paths = find_one_off_paths(
+        relative_paths=embedding_matrix.relative_paths, one_off_probabilities=one_off_probabilities
+    )
     if not model.is_ready:
         return LearningResult(
-            suggestions={},
+            suggestions=build_one_off_suggestions(one_off_paths),
             readiness=model.readiness,
             evaluation=None,
             embedded_count=len(embedding_matrix.relative_paths),
         )
-    suggestions = dict(zip(embedding_matrix.relative_paths, model.predict(embedding_matrix.vectors), strict=True))
+    suggestions = {
+        relative_path: replace(suggestion, reason=ONE_OFF_REASON)
+        if suggestion.is_junk and relative_path in one_off_paths
+        else suggestion
+        for relative_path, suggestion in zip(
+            embedding_matrix.relative_paths, model.predict(embedding_matrix.vectors), strict=True
+        )
+    }
     return LearningResult(
         suggestions=suggestions,
         readiness=model.readiness,
         evaluation=evaluate_rating_model(features=labelled_features, ratings=labelled_ratings),
         embedded_count=len(embedding_matrix.relative_paths),
     )
+
+
+def find_one_off_paths(*, relative_paths: list[str], one_off_probabilities: np.ndarray | None) -> dict[str, float]:
+    """Photos that are one-offs (receipt, screenshot, ...) with their probability."""
+    if one_off_probabilities is None:
+        return {}
+    return {
+        relative_path: float(probability)
+        for relative_path, probability in zip(relative_paths, one_off_probabilities, strict=True)
+        if probability >= OneOffDetector.THRESHOLD
+    }
+
+
+def build_one_off_suggestions(one_off_paths: dict[str, float]) -> dict[str, Suggestion]:
+    return {
+        relative_path: Suggestion(junk_probability=probability, star_probabilities=None, reason=ONE_OFF_REASON)
+        for relative_path, probability in one_off_paths.items()
+    }

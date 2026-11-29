@@ -31,6 +31,7 @@ from lazyrate.learning import (
 )
 from lazyrate.locations import LocationReader, PlaceIndex, find_files_missing_locations
 from lazyrate.media import scan_media_files
+from lazyrate.one_offs import OneOffDetector
 from lazyrate.ratings import ALL_BUCKETS, MAX_STARS, REJECTED, describe_bucket
 from lazyrate.relocation import find_vanished_paths, relocate_moved_files
 from lazyrate.search_filters import (
@@ -53,7 +54,7 @@ if TYPE_CHECKING:
 
 CURRENT_FOLDER = Path()
 SUBCOMMANDS_WITH_QUERY = frozenset({"search", "map"})
-SUBCOMMANDS = frozenset({"rate", "stats", "export", "classify", "search", "map", "prune"})
+SUBCOMMANDS = frozenset({"rate", "stats", "export", "list", "classify", "search", "map", "prune"})
 ML_INSTALL_HINT = "install the AI extra: uv tool install 'lazyrate[ml] @ git+https://github.com/wrichert/lazyrate'"
 PROGRESS_BAR_WIDTH = 30
 DEFAULT_TEXT_SEARCH_LIMIT = 20
@@ -88,6 +89,28 @@ def build_parser() -> argparse.ArgumentParser:
     export_parser.add_argument("--flat", action="store_true", help="do not recreate the sub folder structure")
     export_parser.add_argument("--dry-run", action="store_true", help="only print what would be exported")
     _add_database_argument(export_parser)
+
+    list_parser = subparsers.add_parser(
+        "list",
+        help="print the paths of photos with a rating, relative to ROOT (e.g. to delete the rejects in a copy)",
+        description="Print the paths of photos with the given rating, relative to ROOT, one per line. Example, "
+        "deleting the rejects from the folder they were copied from: cd ~/phone-backup && "
+        "lazyrate list ~/Pictures/2025 --rating 0 -0 | xargs -0 trash",
+    )
+    list_parser.add_argument("root", type=Path, nargs="?", default=CURRENT_FOLDER, help="default: .")
+    list_rating_selection = list_parser.add_mutually_exclusive_group(required=True)
+    list_rating_selection.add_argument("--min-rating", type=int, default=None, help="at least this many stars")
+    list_rating_selection.add_argument(
+        "--rating",
+        type=int,
+        action="append",
+        dest="ratings",
+        help="exactly this rating, repeatable (0 = rejected), e.g. --rating 0",
+    )
+    list_parser.add_argument(
+        "-0", "--print0", action="store_true", help="separate paths by NUL instead of newline (for xargs -0)"
+    )
+    _add_database_argument(list_parser)
 
     classify_parser = subparsers.add_parser(
         "classify", help="index image content, learn from your ratings, report accuracy and suggestions (AI)"
@@ -167,6 +190,8 @@ def main(argv: list[str] | None = None) -> int:
             return run_search(root=root, store=store, parsed=parsed)
         if parsed.command == "map":
             return run_map(root=root, store=store, parsed=parsed)
+        if parsed.command == "list":
+            return run_list(root=root, store=store, parsed=parsed)
         if parsed.command == "prune":
             return run_prune(root=root, store=store, is_dry_run=parsed.dry_run)
         return run_export(root=root, store=store, parsed=parsed)
@@ -233,8 +258,36 @@ def run_classify(*, root: Path, store: RatingStore) -> int:
         print(f"lazyrate: classify needs the AI extra; {ML_INSTALL_HINT}", file=sys.stderr)
         return 2
     scan_result = scan_and_relocate(root=root, store=store)
-    embedding_matrix = index_embeddings(root=root, store=store, scan_result=scan_result, embedder=ClipEmbedder())
-    print_learning_report(train_and_predict(embedding_matrix=embedding_matrix, ratings=store.load_ratings()), store)
+    embedder = ClipEmbedder()
+    embedding_matrix = index_embeddings(root=root, store=store, scan_result=scan_result, embedder=embedder)
+    result = train_and_predict(
+        embedding_matrix=embedding_matrix,
+        ratings=store.load_ratings(),
+        one_off_probabilities=OneOffDetector.build(embedder).score(embedding_matrix.vectors),
+    )
+    print_learning_report(result, store)
+    return 0
+
+
+def run_list(*, root: Path, store: RatingStore, parsed: argparse.Namespace) -> int:
+    """Paths of the photos with the selected ratings that are in the folder now, relative to ``root``, sorted."""
+    selected_ratings = select_export_ratings(min_rating=parsed.min_rating, exact_ratings=parsed.ratings)
+    if not selected_ratings:
+        print(
+            f"lazyrate: --rating must be {REJECTED}..{MAX_STARS}, --min-rating must be 1..{MAX_STARS}",
+            file=sys.stderr,
+        )
+        return 2
+    scan_result = scan_and_relocate(root=root, store=store)
+    present_paths = {media_file.relative_path for media_file in scan_result.files}
+    relative_paths = sorted(
+        relative_path
+        for relative_path, rating in store.load_ratings().items()
+        if rating in selected_ratings and relative_path in present_paths
+    )
+    separator = "\0" if parsed.print0 else "\n"
+    sys.stdout.write("".join(relative_path + separator for relative_path in relative_paths))
+    print(f"{len(relative_paths):,} photos", file=sys.stderr)
     return 0
 
 

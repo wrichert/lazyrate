@@ -83,7 +83,7 @@ def load_image_for_embedding(path: Path) -> Image.Image | None:
 
 
 class ClipEmbedder:
-    """OpenCLIP ViT-B/32 (LAION-2B weights, the base of the LAION aesthetic predictor). Thread-safe.
+    """OpenCLIP ViT-B/32 with LAION-2B weights (better zero-shot accuracy than OpenAI's ViT-B/32). Thread-safe.
 
     Construction loads the model (and downloads ~600 MB of weights on first use), so do it off the UI thread.
     """
