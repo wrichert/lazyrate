@@ -39,9 +39,10 @@ protocol (Ghostty, kitty, WezTerm); others get Sixel or block characters.</sub>
 | **"Only the Nikon shots" / "only the phone"** | search filters: `/` → `camera:nikon`, `camera:phone 2024-08`, `madeira camera:nikon`, `lens:24-70` |
 | **Keep up with new photos** | ratings stay with the folder; rescan, only new photos are unrated, the AI already knows your taste |
 
-lazyrate never deletes photos and only changes them if you ask it to write ratings into JPEGs (`X`, then only the
-XMP block; RAW files are never touched). Rejected photos are just marked; to clean up, export them
-(`lazyrate export ROOT ~/to-delete --rating 0 --symlink`) and decide there.
+lazyrate never deletes photos for good and only changes them if you ask it to write ratings into JPEGs (`X`, then
+only the XMP block; RAW files are never touched). Rejected photos are just marked; to clean up, `D` (or
+`lazyrate delete ROOT --rating 0`) moves them to the Trash, with their RAW twins and XMP sidecars, from where they
+can be put back.
 
 ## How it works
 
@@ -143,6 +144,7 @@ lazyrate prune ~/Pictures/2025 [--dry-run]     # forget photos no longer on disk
 lazyrate export ~/Pictures/2025 ~/calendar --min-rating 4 [--flat] [--symlink] [--dry-run]  # 4 and 5 stars
 lazyrate export ~/Pictures/2025 ~/maybe --rating 3            # exactly 3 stars (repeatable; 0 = rejected)
 lazyrate list ~/Pictures/2025 --rating 0       # paths of the rejects, relative to the folder (-0 for xargs -0)
+lazyrate delete ~/Pictures/2025 --rating 0 [--query "camera:phone"] [--dry-run] [--yes]  # rejects to the Trash
 lazyrate guide                                 # scripts and LLM agents: index, set, duplicates, suggestions, sheet
 lazyrate rate ~/Pictures/2025 --db ~/ratings.sqlite   # keep the DB elsewhere (e.g. read-only folder)
 lazyrate classify ~/Pictures/2025              # AI: index, learn from your ratings, report accuracy + suggestions
@@ -187,6 +189,7 @@ lazyrate ~/Pictures/2025 --no-ai               # TUI without AI even if installe
 | `d` | toggle duplicates mode (each group is a section) |
 | `b` | duplicates mode: keep this one, reject the rest of the group, jump to next group |
 | `E` | export: pick ratings, destination, flat / symlink (remembered for next time) |
+| `D` | move photos of the chosen ratings (rejected by default) to the Trash, with RAW twins and XMP sidecars |
 | `X` | store ratings also as XMP: off · sidecars · inside JPEGs (see [RAW files and XMP](#raw-files-and-xmp)) |
 | `e` | choose file formats |
 | `o` | open in the system viewer (also for videos) |
@@ -403,8 +406,8 @@ stays where both agree.
 1. `d`, `b` through the bursts.
 2. With AI: reject 10 screenshots / receipts / blurry shots and star 10 real photos, sort **suggested rating**,
    check **suggested rejected**, `Y`.
-3. `lazyrate export ROOT ~/to-delete --rating 0 --symlink` collects the rejects for a final look before you delete
-   them with your usual tool.
+3. `D` moves the rejects to the Trash (or first `lazyrate export ROOT ~/to-delete --rating 0 --symlink` for a final
+   look).
 
 **Find a photo**
 

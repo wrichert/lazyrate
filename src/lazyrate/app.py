@@ -27,6 +27,7 @@ from textual.widgets import Footer, Label, ProgressBar, Static
 from textual.worker import get_current_worker
 from textual_image.widget import get_cell_size
 
+from lazyrate.deletion import TrashResult, count_photos, move_to_trash, plan_deletion
 from lazyrate.export import ExportOptions, ExportSummary, export_files
 from lazyrate.fingerprints import Fingerprint, compute_image_signature
 from lazyrate.geo_map import (
@@ -76,6 +77,7 @@ from lazyrate.preview import (
 )
 from lazyrate.ratings import ALL_BUCKETS, FILTER_PRESETS, MAX_STARS, REJECTED, describe_bucket, format_stars
 from lazyrate.screens import (
+    DeleteScreen,
     ExportRequest,
     ExportScreen,
     ExtensionsScreen,
@@ -115,7 +117,7 @@ if TYPE_CHECKING:
     from lazyrate.locations import GeoCoordinates, PhotoLocation
     from lazyrate.media import MediaFile, ScanResult
     from lazyrate.preview import PhotoDetails
-    from lazyrate.ratings import RatingFilter
+    from lazyrate.ratings import RatingBucket, RatingFilter
     from lazyrate.session import RatingSession
     from lazyrate.suggestions import Suggestion
     from lazyrate.xmp import RatingFileMode
@@ -516,7 +518,9 @@ class ImageRaterApp(App[None]):
     #sidebar { width: 34; padding: 0 1; }
     #sidebar Static { margin-bottom: 1; }
     #info { text-wrap: nowrap; text-overflow: ellipsis; }
-    #side-preview { height: 1fr; align: center middle; display: none; }
+    /* padding-right: an image whose last column sits right before the pane's padding column leaves stray marks
+       ("?" or accents) in the terminal's last column in Ghostty; one free column avoids that. */
+    #side-preview { height: 1fr; align: center middle; display: none; padding-right: 1; }
     #side-preview-image { width: auto; height: auto; }
     #sidebar.-preview { width: 50%; }
     #sidebar.-preview #side-preview { display: block; }
@@ -531,10 +535,11 @@ class ImageRaterApp(App[None]):
     .dialog SelectionList { height: auto; max-height: 24; margin: 1 0; }
     .dialog .buttons { height: auto; align-horizontal: right; }
     .dialog Button { margin-left: 1; }
+    .dialog .dialog-note { color: $text-muted; margin-bottom: 1; }
     .help { width: 110; max-width: 96%; }
     .rating-files { width: 104; }
     .hint { color: $text-muted; margin-top: 1; }
-    ExtensionsScreen, RatingFilterScreen, RatingFilesScreen, ExportScreen, SearchScreen, HelpScreen {
+    ExtensionsScreen, RatingFilterScreen, RatingFilesScreen, ExportScreen, DeleteScreen, SearchScreen, HelpScreen {
         align: center middle;
     }
     """
@@ -581,6 +586,7 @@ class ImageRaterApp(App[None]):
         Binding("B", "keep_suggested_best", "Keep best", show=False),
         Binding("L", "retrain", "Retrain", show=False),
         Binding("E", "export", "Export"),
+        Binding("D", "delete", "Trash", show=False),
         Binding("X", "choose_rating_files", "XMP", show=False),
         Binding("e", "choose_extensions", "Formats"),
         Binding("o", "open_external", "Open ext"),
@@ -1114,6 +1120,13 @@ class ImageRaterApp(App[None]):
             self._handle_export_requested,
         )
 
+    def action_delete(self) -> None:
+        """``D``: move the photos of chosen ratings (rejected by default) to the Trash."""
+        self.push_screen(
+            DeleteScreen(rating_counts=self._session.count_ratings(), initial_buckets=frozenset({REJECTED})),
+            self._handle_delete_requested,
+        )
+
     def action_help(self) -> None:
         self.push_screen(HelpScreen())
 
@@ -1262,6 +1275,34 @@ class ImageRaterApp(App[None]):
         if summary.missing_count:
             message += f" ({summary.missing_count:,} missing on disk)"
         self.notify(message, timeout=8, markup=False)
+
+    def _handle_delete_requested(self, buckets: frozenset[RatingBucket] | None) -> None:
+        if buckets is None:
+            return
+        relative_paths = self._session.find_relative_paths_with_ratings(buckets)
+        if not relative_paths:
+            self.notify("No photos with these ratings", severity="warning")
+            return
+        self._start_progress("trash", title=f"Moving {len(relative_paths):,} files to the Trash", total=None)
+        self.run_worker(functools.partial(self._run_delete, relative_paths), thread=True, group="trash")
+
+    def _run_delete(self, relative_paths: list[str]) -> None:
+        """Files only, in this thread; the database is updated on the UI thread afterwards."""
+        plan = plan_deletion(root=self._session.root, relative_paths=relative_paths)
+        result = move_to_trash(plan, on_progress=functools.partial(self._report_progress_from_thread, "trash"))
+        self.call_from_thread(self._handle_delete_done, result)
+
+    def _handle_delete_done(self, result: TrashResult) -> None:
+        self._finish_progress("trash")
+        self._session.forget_files(result.trashed_relative_paths)
+        photo_count_text = count_photos(len(result.trashed_relative_paths))
+        message = f"Moved {photo_count_text} ({result.trashed_file_count:,} files) to the Trash"
+        if result.failures:
+            first_failure = result.failures[0]
+            message += f"; {len(result.failures):,} could not be moved"
+            message += f", e.g. {first_failure.path.name}: {first_failure.message}"
+        self.notify(message, severity="warning" if result.failures else "information", timeout=10, markup=False)
+        self.action_rescan()
 
     def _handle_extensions_chosen(self, extensions: set[str] | None) -> None:
         if extensions is None:

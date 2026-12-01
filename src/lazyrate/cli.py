@@ -58,7 +58,7 @@ if TYPE_CHECKING:
 
 CURRENT_FOLDER = Path()
 SUBCOMMANDS_WITH_QUERY = frozenset({"search", "map"})
-BATCH_SUBCOMMANDS = frozenset({"index", "set", "list", "duplicates", "suggestions", "accept", "sheet"})
+BATCH_SUBCOMMANDS = frozenset({"index", "set", "list", "delete", "duplicates", "suggestions", "accept", "sheet"})
 """Commands for scripts and agents (lazyrate.batch)."""
 SUBCOMMANDS = frozenset({"rate", "stats", "export", "classify", "search", "map", "prune", "guide"}) | BATCH_SUBCOMMANDS
 AGENT_GUIDE_RESOURCE = "data/agent_guide.md"
@@ -281,6 +281,7 @@ def run_batch_command(*, root: Path, store: RatingStore, parsed: argparse.Namesp
         "index": lambda: batch.run_index(root=root, store=store, is_ai_enabled=not parsed.no_ai),
         "set": lambda: batch.run_set(root=root, store=store, parsed=parsed),
         "list": lambda: batch.run_list(root=root, store=store, parsed=parsed),
+        "delete": lambda: batch.run_delete(root=root, store=store, parsed=parsed),
         "duplicates": lambda: batch.run_duplicates(root=root, store=store, parsed=parsed),
         "suggestions": lambda: batch.run_suggestions(root=root, store=store, parsed=parsed),
         "accept": lambda: batch.run_accept(root=root, store=store, parsed=parsed),
@@ -773,6 +774,24 @@ def _add_batch_parsers(subparsers: argparse._SubParsersAction) -> None:
         "--json", action="store_true", help="one JSON object per photo: rating, date, camera, lens, place"
     )
     _add_database_argument(list_parser)
+
+    delete_parser = subparsers.add_parser(
+        "delete",
+        help="move photos with a rating to the Trash (with RAW twins and XMP sidecars), optionally matching a search",
+        description="Nothing is deleted for good: the files go to the Trash and can be put back. Asks first, unless "
+        "--yes is given; try --dry-run to see the list.",
+    )
+    _add_root_argument(delete_parser)
+    delete_selection = delete_parser.add_mutually_exclusive_group(required=True)
+    delete_selection.add_argument(
+        "--rating", type=int, action="append", dest="ratings", help="exactly this rating, repeatable (0 = rejected)"
+    )
+    delete_selection.add_argument("--min-rating", type=int, default=None, help="at least this many stars")
+    delete_parser.add_argument("--query", help='only photos matching a search, e.g. "camera:phone 2024"')
+    delete_parser.add_argument("--dry-run", action="store_true", help="only list what would be moved")
+    delete_parser.add_argument("--yes", action="store_true", help="do not ask (for scripts; check with --dry-run)")
+    delete_parser.set_defaults(unrated=False)
+    _add_database_argument(delete_parser)
 
     duplicates_parser = subparsers.add_parser(
         "duplicates", help="near-duplicate groups with the suggested best (sharpest of the AI's favourites)"

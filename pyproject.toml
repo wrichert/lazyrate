@@ -27,6 +27,7 @@ dependencies = [
     "textual>=8.2.8",
     "textual-image>=0.14.4",
     "numpy>=2.0",
+    "send2trash>=1.8",
 ]
 
 [project.optional-dependencies]

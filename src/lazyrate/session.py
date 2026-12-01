@@ -719,6 +719,14 @@ class RatingSession:
         self._refresh_raw_companions()
         self._rebuild_visible_files()
 
+    def forget_files(self, relative_paths: Iterable[str]) -> None:
+        """Forget photos removed from the folder (moved to the Trash): rating, metadata, AI description. Rescan
+        afterwards (:meth:`replace_scan`) to drop them from the view."""
+        forgotten_paths = list(relative_paths)
+        self._store.delete_file_records(forgotten_paths)
+        for relative_path in forgotten_paths:
+            self._ratings.pop(relative_path, None)
+
     def replace_scan(self, scan_result: ScanResult) -> None:
         if scan_result.root != self._scan_result.root:
             raise ValueError(f"Rescan root {scan_result.root} differs from {self._scan_result.root}")

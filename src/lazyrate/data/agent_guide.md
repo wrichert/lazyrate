@@ -31,6 +31,7 @@ lazyrate accept ROOT --kind reject --min-confidence 0.95 --dry-run   # then with
 lazyrate sheet --root ROOT -o sheet.jpg < paths.txt  # look at photos (see below)
 lazyrate set --root ROOT --rating 4 a.jpg b.jpg       # your own decisions
 lazyrate export ROOT DEST --min-rating 4     # copy the keepers
+lazyrate delete ROOT --rating 0 --dry-run    # rejects to the Trash: check, ask the user, then --yes
 ```
 
 Always run changing commands with `--dry-run` first and show the user what would change.
@@ -68,6 +69,11 @@ accepting star suggestions in bulk.
 **`lazyrate accept [ROOT] [--kind reject|stars|all] [--min-confidence X] [--dry-run] [--json]`** (needs
 `lazyrate[ml]`) rates unrated photos as suggested. Defaults: `--kind reject`, `--min-confidence 0.9`.
 
+**`lazyrate delete [ROOT] (--rating N ... | --min-rating N) [--query Q] [--dry-run] [--yes]`** moves the selected
+photos to the Trash (never deletes for good), with their RAW twins and XMP sidecars, and forgets them in the database.
+Prints the photo paths it moves (or would move). Without a terminal it needs `--yes`; always run `--dry-run` first,
+show the list and ask the user.
+
 Also: `lazyrate stats ROOT` (counts and AI accuracy), `lazyrate search ROOT QUERY`, `lazyrate export ROOT DEST`,
 `lazyrate prune ROOT` (forget photos no longer on disk), `lazyrate COMMAND --help`.
 
@@ -90,5 +96,5 @@ photos (`--tile-px 1024 --columns 2`). Metadata beyond the JSON fields: `exiftoo
 - Paths are relative to ROOT; run commands on the same ROOT the user rates in the UI (a sub folder has its own
   database).
 - If the terminal UI is open on the same folder, it shows changes made by commands only after a rescan (`r`).
-- Nothing is deleted or moved by lazyrate; to delete rejects: `lazyrate list ROOT --rating 0 -0 | xargs -0 trash`
-  (run from ROOT), after asking the user.
+- lazyrate deletes nothing for good: `lazyrate delete` moves files to the Trash, and only after the user agreed.
+  Other commands never move or delete files.

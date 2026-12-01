@@ -289,6 +289,73 @@ class ExportScreen(ModalScreen[ExportRequest | None]):
         self.query_one("#export-summary", Static).update(f"[b]{file_count:,}[/b] files will be exported")
 
 
+class DeleteScreen(ModalScreen[frozenset[RatingBucket] | None]):
+    """Choose the ratings whose photos go to the Trash (RAW twins and XMP sidecars with them); the app moves them."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "cancel", "Cancel"),
+        Binding("ctrl+s", "apply", "Move to Trash", priority=True),
+    ]
+
+    def __init__(self, *, rating_counts: dict[RatingBucket, int], initial_buckets: frozenset[RatingBucket]) -> None:
+        super().__init__()
+        self._rating_counts = rating_counts
+        self._initial_buckets = initial_buckets
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Label("Move to Trash  [dim](space toggles · tab moves · ctrl+s moves · esc cancels)[/]")
+            yield SelectionList[int](
+                *(
+                    Selection(
+                        f"{describe_bucket(bucket):<9} {self._rating_counts.get(bucket, 0):>7,}",
+                        index,
+                        bucket in self._initial_buckets,
+                    )
+                    for index, bucket in reversed(list(enumerate(ALL_BUCKETS)))
+                ),
+                id="delete-ratings",
+            )
+            yield Static(
+                "RAW twins and XMP sidecars go with their photo. Nothing is deleted for good: the Trash can put "
+                "them back.",
+                classes="dialog-note",
+            )
+            yield Static("", id="delete-summary")
+            with Horizontal(classes="buttons"):
+                yield Button("Move to Trash", variant="error", id="apply")
+                yield Button("Cancel", id="cancel")
+
+    def on_mount(self) -> None:
+        self._update_summary()
+
+    def on_selection_list_selected_changed(self) -> None:
+        self._update_summary()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "apply":
+            self.action_apply()
+        else:
+            self.action_cancel()
+
+    def action_apply(self) -> None:
+        buckets = self._selected_buckets()
+        if not buckets:
+            self.notify("Select at least one rating", severity="warning")
+            return
+        self.dismiss(buckets)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+    def _selected_buckets(self) -> frozenset[RatingBucket]:
+        return frozenset(ALL_BUCKETS[index] for index in self.query_one("#delete-ratings", SelectionList).selected)
+
+    def _update_summary(self) -> None:
+        photo_count = sum(self._rating_counts.get(bucket, 0) for bucket in self._selected_buckets())
+        self.query_one("#delete-summary", Static).update(f"[b]{photo_count:,}[/b] photos will be moved to the Trash")
+
+
 HELP_TEXT = """\
 [b]Rating[/b]
   1 … 5          rate (auto-advances when auto-advance is on)
@@ -346,6 +413,7 @@ HELP_TEXT = """\
 
 [b]Other[/b]
   E              export: choose ratings, destination, flat / symlink
+  D              move photos of chosen ratings to the Trash (rejected by default; RAW twins and sidecars too)
   X              store ratings also as XMP (Lightroom, darktable, …): off · sidecars · inside JPEGs
   e              choose file formats (e.g. exclude .mp4)
   o              open in system viewer

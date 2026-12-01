@@ -6,6 +6,7 @@ on), print results to stdout (``--json``: one JSON object per line) and progress
 
 from __future__ import annotations
 
+import functools
 import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +26,7 @@ from lazyrate.cli import (
     resolve_search,
     scan_and_relocate,
 )
+from lazyrate.deletion import DeletionPlan, count_photos, move_to_trash, plan_deletion
 from lazyrate.embeddings import ClipEmbedder, is_embedding_available
 from lazyrate.export import select_export_ratings
 from lazyrate.fingerprints import Fingerprint, compute_image_signature
@@ -50,6 +52,7 @@ SHEET_MIN_FONT_PX = 14
 SHEET_FONT_DIVISOR = 10
 """Tile number height: a tenth of the tile edge."""
 SHEET_LABEL_STROKE_PX = 2
+BYTES_PER_MB = 1024 * 1024
 
 
 class BatchError(Exception):
@@ -116,12 +119,11 @@ def run_list(*, root: Path, store: RatingStore, parsed: argparse.Namespace) -> i
     pair_images = find_pair_images(RatingSession(scan_result=scan_result, store=store))
     ratings = store.load_ratings()
     locations = index_locations(root=root, store=store, scan_result=scan_result) if parsed.json or parsed.query else {}
-    candidate_paths = {media_file.relative_path for media_file in scan_result.files}
-    if parsed.query:
-        candidate_paths &= find_query_paths(
-            query=parsed.query, root=root, store=store, scan_result=scan_result, locations=locations
-        )
-    relative_paths = sorted(path for path in candidate_paths if selection.matches(ratings.get(path)))
+    relative_paths = find_selected_paths(
+        PhotoSelectionContext(root=root, store=store, scan_result=scan_result, ratings=ratings, locations=locations),
+        selection=selection,
+        query=parsed.query,
+    )
     if parsed.json:
         print_json_lines(
             describe_photo(
@@ -376,6 +378,83 @@ def format_rating(rating: int | None) -> str:
     if rating is None:
         return "unrated"
     return "rejected" if rating == REJECTED else f"{rating} stars"
+
+
+def run_delete(*, root: Path, store: RatingStore, parsed: argparse.Namespace) -> int:
+    """Move the selected photos (with RAW twins and XMP sidecars) to the Trash and forget them."""
+    selection = build_rating_selection(parsed)
+    scan_result = scan_and_relocate(root=root, store=store)
+    session = RatingSession(scan_result=scan_result, store=store)
+    locations = index_locations(root=root, store=store, scan_result=scan_result) if parsed.query else {}
+    selected_paths = find_selected_paths(
+        PhotoSelectionContext(
+            root=root, store=store, scan_result=scan_result, ratings=store.load_ratings(), locations=locations
+        ),
+        selection=selection,
+        query=parsed.query,
+    )
+    plan = plan_deletion(root=root, relative_paths=add_raw_twins(selected_paths, pair_images=find_pair_images(session)))
+    sys.stdout.write("".join(photo.relative_path + "\n" for photo in plan.photos))
+    summary = describe_deletion_plan(plan)
+    if parsed.dry_run or not plan.photos:
+        print(f"{summary} would be moved to the Trash (dry run)" if plan.photos else "No photos match", file=sys.stderr)
+        return 0
+    if not parsed.yes and not confirm(f"Move {summary} to the Trash? [y/N] "):
+        print("Nothing deleted", file=sys.stderr)
+        return 1
+    result = move_to_trash(plan, on_progress=functools.partial(print_progress, "Moving to the Trash"))
+    print(file=sys.stderr)
+    store.delete_file_records(result.trashed_relative_paths)
+    for failure in result.failures:
+        print(f"lazyrate: could not move {failure.path}: {failure.message}", file=sys.stderr)
+    print(
+        f"Moved {count_photos(len(result.trashed_relative_paths))} ({result.trashed_file_count:,} files) to the Trash",
+        file=sys.stderr,
+    )
+    return 1 if result.failures else 0
+
+
+def confirm(question: str) -> bool:
+    """Ask on the terminal; without one (scripts, agents) the caller must pass ``--yes``."""
+    if not sys.stdin.isatty():
+        raise BatchError("not asking without a terminal: add --yes (after checking with --dry-run)")
+    print(question, end="", file=sys.stderr, flush=True)
+    return input().strip().lower() in {"y", "yes"}
+
+
+def describe_deletion_plan(plan: DeletionPlan) -> str:
+    size_mb = plan.total_size_bytes / BYTES_PER_MB
+    return f"{count_photos(len(plan.photos))} ({plan.file_count:,} files, {size_mb:,.1f} MB)"
+
+
+def add_raw_twins(relative_paths: list[str], *, pair_images: dict[str, MediaFile]) -> list[str]:
+    """``relative_paths`` plus the RAW file of each RAW+JPEG pair among them, sorted."""
+    selected = set(relative_paths)
+    twins = {raw_path for raw_path, image in pair_images.items() if image.relative_path in selected}
+    return sorted(selected | twins)
+
+
+@dataclass(frozen=True, slots=True)
+class PhotoSelectionContext:
+    root: Path
+    store: RatingStore
+    scan_result: ScanResult
+    ratings: dict[str, int]
+    locations: dict[str, PhotoLocation]
+
+
+def find_selected_paths(context: PhotoSelectionContext, *, selection: RatingSelection, query: str | None) -> list[str]:
+    """Photos in the folder now whose rating matches, narrowed to a search's matches if ``query`` is given."""
+    candidate_paths = {media_file.relative_path for media_file in context.scan_result.files}
+    if query:
+        candidate_paths &= find_query_paths(
+            query=query,
+            root=context.root,
+            store=context.store,
+            scan_result=context.scan_result,
+            locations=context.locations,
+        )
+    return sorted(path for path in candidate_paths if selection.matches(context.ratings.get(path)))
 
 
 def build_rating_selection(parsed: argparse.Namespace) -> RatingSelection:

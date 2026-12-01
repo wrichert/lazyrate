@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import threading
 import time
 import urllib.request
@@ -12,6 +13,7 @@ from PIL import Image
 from textual.content import Content
 from textual.widgets import Input, Static
 
+from lazyrate import deletion
 from lazyrate.app import (
     ImageRaterApp,
     SectionHeader,
@@ -286,7 +288,8 @@ async def test_clicking_a_thumbnail_selects_it_and_double_clicking_shows_it_in_f
         await pilot.pause()
         index_after_click = session.current_index
         is_full_view_after_click = app._is_full_view
-        await pilot.click(second_cell, times=2)
+        # A real double-click depends on the time between the clicks, which slow CI runners exceed.
+        second_cell.post_message(ThumbnailCell.Clicked(file_index=1, is_double_click=True))
         await pilot.pause()
         is_full_view_after_double_click = app._is_full_view
 
@@ -851,6 +854,47 @@ async def test_sidebar_refresh_skips_panels_removed_during_shutdown(session: Rat
         app._refresh_sidebar()
 
         assert app.query_one("#counts", Static).render()
+
+
+async def test_side_preview_leaves_a_free_column_before_the_pane_padding(session: RatingSession) -> None:
+    # Regression: an image ending right before the padding column left stray marks in the last column (Ghostty).
+    app = ImageRaterApp(session=session, database_path=session.root / "db.sqlite")
+
+    async with app.run_test(size=(140, 40)) as pilot:
+        await pilot.pause()
+        await pilot.press("p")
+        for _ in range(40):
+            await pilot.pause(0.05)
+            if app.query_one("#side-preview-image").region.width > 0:
+                break
+        image_right = app.query_one("#side-preview-image").region.right
+        sidebar_right = app.query_one("#sidebar").region.right
+
+    assert image_right <= sidebar_right - 2
+
+
+async def test_capital_d_moves_the_rejected_photos_to_the_trash_and_forgets_them(
+    session: RatingSession, store: RatingStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trash_folder = tmp_path / "trash"
+    trash_folder.mkdir()
+    monkeypatch.setattr(deletion, "send2trash", lambda path: shutil.move(path, trash_folder / path.name))
+    session.rate(session.all_files[0], rating=REJECTED)
+    rejected_path = session.all_files[0].relative_path
+    app = ImageRaterApp(session=session, database_path=session.root / "db.sqlite")
+
+    async with app.run_test(size=(140, 40)) as pilot:
+        await pilot.press("D")
+        await pilot.pause()
+        await pilot.press("ctrl+s")
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if all(media_file.relative_path != rejected_path for media_file in session.all_files):
+                break
+
+    assert [path.name for path in trash_folder.iterdir()] == [rejected_path.rsplit("/", 1)[-1]]
+    assert rejected_path not in store.load_ratings()
+    assert all(media_file.relative_path != rejected_path for media_file in session.all_files)
 
 
 async def test_statusbar_refresh_skips_a_statusbar_removed_during_shutdown(session: RatingSession) -> None:

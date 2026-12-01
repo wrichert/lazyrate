@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Move photos to the Trash by rating: `D` in the UI (rejected by default), `lazyrate delete ROOT --rating 0` on the
+  command line (`--query`, `--dry-run`, asks unless `--yes`); RAW twins and XMP sidecars go along, the database
+  forgets them, the Trash can put them back
+- Fix: the right pane's image left stray marks ("?" or accents) in the terminal's last column in Ghostty
 - Grid: click a photo to select it, double-click to show it in full view
 - README: screenshots of the browser map
 
