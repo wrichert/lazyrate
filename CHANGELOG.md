@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Grid: click a photo to select it, double-click to show it in full view
+- README: screenshots of the browser map
+
 ## 0.1.3
 
 - Fix: the browser map (`M`, `lazyrate map`) showed "Access blocked" tiles in Firefox; OpenStreetMap needs a

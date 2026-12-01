@@ -426,10 +426,24 @@ class SectionHeader(Static):
 class ThumbnailCell(Vertical):
     """One tile of the grid: thumbnail plus rating line. ``file_index`` is ``None`` for padding tiles."""
 
+    class Clicked(Message):
+        """A photo tile was clicked; ``is_double_click`` opens it in full view."""
+
+        def __init__(self, *, file_index: int, is_double_click: bool) -> None:
+            super().__init__()
+            self.file_index = file_index
+            self.is_double_click = is_double_click
+
     def __init__(self, *, file_index: int | None) -> None:
         super().__init__(classes="thumbnail" if file_index is not None else "thumbnail empty")
         self.file_index = file_index
         self.relative_path: str | None = None
+
+    def on_click(self, event: events.Click) -> None:
+        if self.file_index is None:
+            return
+        event.stop()
+        self.post_message(self.Clicked(file_index=self.file_index, is_double_click=event.chain >= 2))
 
     def compose(self) -> ComposeResult:
         with Container(classes="thumbnail-image-box"):
@@ -912,6 +926,12 @@ class ImageRaterApp(App[None]):
         self._change_map_viewport(
             self._map_viewport.drag(x_ratio_delta=message.x_ratio_delta, y_ratio_delta=message.y_ratio_delta)
         )
+
+    def on_thumbnail_cell_clicked(self, message: ThumbnailCell.Clicked) -> None:
+        """Click: select the photo; double-click: also show it in full view (enter / escape returns)."""
+        self._navigate(lambda: self._session.move_to(message.file_index))
+        if message.is_double_click and not self._is_full_view:
+            self.action_toggle_full_view()
 
     def on_map_pane_clicked(self, message: MapPane.Clicked) -> None:
         """A click on a dot selects its photo (repeated clicks cycle through photos taken at the same spot); a click

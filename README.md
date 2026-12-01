@@ -181,7 +181,7 @@ lazyrate ~/Pictures/2025 --no-ai               # TUI without AI even if installe
 | `enter` | full view of the image (nothing else on screen); `enter` or `esc` returns to the previous view |
 | `p` | grid: switch the right pane between a large preview of the highlighted image and the metadata (remembered) |
 | `m` | switch the right pane to a map of the photos in the view (or the search matches), current photo in red |
-| mouse | drag the line left of the right pane to resize it; the narrow info pane and the wide preview / map pane each keep their width |
+| mouse | grid: click a photo to select it, double-click for full view; drag the line left of the right pane to resize it; the narrow info pane and the wide preview / map pane each keep their width |
 | `+` `-` `*` | map: zoom in / out (also the mouse wheel), fit all photos again; shift+arrows or dragging pan; clicking a dot selects its photo |
 | `M` | open that map in the browser |
 | `d` | toggle duplicates mode (each group is a section) |
@@ -258,6 +258,13 @@ shows town, region, country and the coordinates of the current photo.
   services, so they see which area you look at. lazyrate serves the page on `http://127.0.0.1` (a random port, only
   this computer) while the UI runs, or until Ctrl+C for `lazyrate map`: OpenStreetMap blocks tiles for pages opened
   as files.
+
+<p>
+  <img src="https://raw.githubusercontent.com/wrichert/lazyrate/main/docs/map-overview.jpg" width="49%" alt="Browser map of Madeira with clustered photo markers">
+  <img src="https://raw.githubusercontent.com/wrichert/lazyrate/main/docs/map-popup.jpg" width="49%" alt="Browser map popup with thumbnail, rating, place and path">
+</p>
+
+*Browser map (`M`): clusters on OpenStreetMap, a thumbnail per photo.*
 
 Limits: photos without GPS data can't be found this way (older cameras, and images sent through messengers or
 editors that strip EXIF). Names are the English GeoNames names of towns, regions (state, province, island group)

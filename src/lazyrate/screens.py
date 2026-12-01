@@ -314,7 +314,8 @@ HELP_TEXT = """\
   g              toggle thumbnail grid (default) / single image
   p              grid: right pane shows the highlighted image large / metadata
   m              right pane shows a map of the photos in the view (or the search matches) / metadata
-  mouse          drag the line left of the right pane to make it wider or narrower (remembered)
+  mouse          grid: click a photo to select it, double-click for full view
+                 drag the line left of the right pane to make it wider or narrower (remembered)
   + / -  *       map: zoom in / out (or mouse wheel) · fit all photos again
   shift+arrows   map: pan (or drag with the mouse); click a dot to select its photo, elsewhere to center there
   M              open that map in the browser (OpenStreetMap / satellite; thumbnails in the popups)

@@ -274,6 +274,27 @@ async def test_page_keys_move_a_grid_page_down_and_up(tmp_path: Path) -> None:
     assert index_after_paging == second_page_start_index
 
 
+async def test_clicking_a_thumbnail_selects_it_and_double_clicking_shows_it_in_full_view(
+    session: RatingSession,
+) -> None:
+    app = ImageRaterApp(session=session, database_path=session.root / "db.sqlite")
+
+    async with app.run_test(size=(140, 40)) as pilot:
+        await pilot.pause()
+        second_cell = next(cell for cell in app.query(ThumbnailCell) if cell.file_index == 1)
+        await pilot.click(second_cell)
+        await pilot.pause()
+        index_after_click = session.current_index
+        is_full_view_after_click = app._is_full_view
+        await pilot.click(second_cell, times=2)
+        await pilot.pause()
+        is_full_view_after_double_click = app._is_full_view
+
+    assert index_after_click == 1
+    assert not is_full_view_after_click
+    assert is_full_view_after_double_click
+
+
 async def test_rejecting_updates_both_section_counts_in_sidebar_and_grid_headers(session: RatingSession) -> None:
     app = ImageRaterApp(session=session, database_path=session.root / "db.sqlite")
 
