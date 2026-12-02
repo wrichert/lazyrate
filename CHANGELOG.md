@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.4
 
 - Move photos to the Trash by rating: `D` in the UI (rejected by default), `lazyrate delete ROOT --rating 0` on the
   command line (`--query`, `--dry-run`, asks unless `--yes`); RAW twins and XMP sidecars go along, the database
