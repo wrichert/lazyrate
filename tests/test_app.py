@@ -288,8 +288,9 @@ async def test_clicking_a_thumbnail_selects_it_and_double_clicking_shows_it_in_f
         await pilot.pause()
         index_after_click = session.current_index
         is_full_view_after_click = app._is_full_view
-        # A real double-click depends on the time between the clicks, which slow CI runners exceed.
-        second_cell.post_message(ThumbnailCell.Clicked(file_index=1, is_double_click=True))
+        # A real double-click depends on the time between the clicks, which slow CI runners exceed. Posted to the
+        # app, not the cell: a grid refresh may have replaced the cell meanwhile, and a removed cell drops messages.
+        app.post_message(ThumbnailCell.Clicked(file_index=1, is_double_click=True))
         await pilot.pause()
         is_full_view_after_double_click = app._is_full_view
 
