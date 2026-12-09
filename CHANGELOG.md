@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fix: on a NAS (SMB / NFS share) the background indexers crashed with "database is locked"; SQLite keeps
+  the rollback journal there, so lazyrate's own connections now take turns
+
 ## 0.1.4
 
 - Move photos to the Trash by rating: `D` in the UI (rejected by default), `lazyrate delete ROOT --rating 0` on the

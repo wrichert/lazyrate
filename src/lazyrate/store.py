@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import sqlite3
+import threading
 import time
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Concatenate
 
 import numpy as np
 
@@ -17,7 +19,7 @@ from lazyrate.ratings import MAX_STARS, REJECTED
 from lazyrate.relocation import FileIdentity, KnownFile
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
     from pathlib import Path
 
     from lazyrate.relocation import FileMove
@@ -89,6 +91,35 @@ def build_photo_location(row: tuple) -> PhotoLocation:
     )
 
 
+_database_locks: dict[Path, threading.Lock] = {}
+_database_locks_guard = threading.Lock()
+
+
+def get_database_lock(database_path: Path) -> threading.Lock:
+    """One lock per database file, shared by every connection of this process.
+
+    On a network share (SMB, NFS) SQLite refuses WAL and keeps the rollback journal: there a reader blocks every
+    writer, and the file locks are slow and unreliable. Without this lock, the indexer threads and the UI ran into
+    "database is locked" there.
+    """
+    resolved_path = database_path.resolve()
+    with _database_locks_guard:
+        return _database_locks.setdefault(resolved_path, threading.Lock())
+
+
+def holds_database_lock[**P, R](
+    method: Callable[Concatenate[RatingStore, P], R],
+) -> Callable[Concatenate[RatingStore, P], R]:
+    """Run a RatingStore method, its whole transaction included, while holding the database's lock."""
+
+    @functools.wraps(method)
+    def run_locked(store: RatingStore, *args: P.args, **kwargs: P.kwargs) -> R:
+        with store._database_lock:
+            return method(store, *args, **kwargs)
+
+    return run_locked
+
+
 class RatingStore:
     """Ratings keyed by path relative to the photo root, so the folder can be moved.
 
@@ -105,6 +136,7 @@ class RatingStore:
         ("captured_timestamp_utc", "REAL"),
         ("file_rating", "INTEGER"),
     )
+    _BUSY_TIMEOUT_SECONDS = 10
     _WAL_SWITCH_ATTEMPTS = 50
     _WAL_SWITCH_RETRY_DELAY_SECONDS = 0.05
     _SCHEMA = """
@@ -151,14 +183,18 @@ class RatingStore:
 
     def __init__(self, database_path: Path) -> None:
         self._database_path = database_path
-        # timeout: the background indexers (fingerprints, GPS, embeddings) write through their own connections.
-        self._connection = sqlite3.connect(database_path, timeout=10)
-        self._switch_to_write_ahead_log()
-        self._connection.execute("PRAGMA synchronous=NORMAL")
-        self._connection.executescript(self._SCHEMA)
-        self._add_photo_metadata_columns()
-        self._add_sharpness_column()
-        self._connection.commit()
+        # The background indexers (fingerprints, GPS, embeddings) and the file writer use their own connections
+        # from their own threads; the shared lock keeps them from blocking each other (see get_database_lock).
+        # The busy timeout covers other processes, such as `lazyrate index` running beside the TUI.
+        self._database_lock = get_database_lock(database_path)
+        with self._database_lock:
+            self._connection = sqlite3.connect(database_path, timeout=self._BUSY_TIMEOUT_SECONDS)
+            self._switch_to_write_ahead_log()
+            self._connection.execute("PRAGMA synchronous=NORMAL")
+            self._connection.executescript(self._SCHEMA)
+            self._add_photo_metadata_columns()
+            self._add_sharpness_column()
+            self._connection.commit()
 
     def __repr__(self) -> str:
         return f"RatingStore({self._database_path!s})"
@@ -167,11 +203,13 @@ class RatingStore:
     def database_path(self) -> Path:
         return self._database_path
 
+    @holds_database_lock
     def load_ratings(self) -> dict[str, int]:
         """Return all ratings as ``{relative_path: rating}``."""
         rows = self._connection.execute("SELECT relative_path, rating FROM ratings").fetchall()
         return dict(rows)
 
+    @holds_database_lock
     def set_rating(self, *, relative_path: str, rating: int | None) -> None:
         """Store a rating; ``None`` removes it (file becomes unrated)."""
         if rating is None:
@@ -187,6 +225,7 @@ class RatingStore:
             )
         self._connection.commit()
 
+    @holds_database_lock
     def load_enabled_extensions(self) -> set[str] | None:
         """Return the persisted extension selection, or ``None`` if never saved."""
         row = self._connection.execute(
@@ -194,6 +233,7 @@ class RatingStore:
         ).fetchone()
         return None if row is None else set(json.loads(row[0]))
 
+    @holds_database_lock
     def save_enabled_extensions(self, extensions: Iterable[str]) -> None:
         self._connection.execute(
             "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -201,6 +241,7 @@ class RatingStore:
         )
         self._connection.commit()
 
+    @holds_database_lock
     def load_fingerprints(self) -> dict[str, Fingerprint]:
         rows = self._connection.execute(
             "SELECT relative_path, size_bytes, modified_timestamp_utc, difference_hash, capture_timestamp, sharpness "
@@ -218,6 +259,7 @@ class RatingStore:
             for relative_path, size_bytes, modified_timestamp_utc, difference_hash, capture_timestamp, sharpness in rows
         }
 
+    @holds_database_lock
     def save_fingerprints(self, fingerprints: Iterable[Fingerprint]) -> None:
         self._connection.executemany(
             "INSERT OR REPLACE INTO fingerprints "
@@ -237,6 +279,7 @@ class RatingStore:
         )
         self._connection.commit()
 
+    @holds_database_lock
     def load_embeddings(self, model_name: str) -> dict[str, StoredEmbedding]:
         rows = self._connection.execute(
             "SELECT relative_path, size_bytes, modified_timestamp_utc, vector FROM embeddings WHERE model_name = ?",
@@ -253,6 +296,7 @@ class RatingStore:
             for relative_path, size_bytes, modified_timestamp_utc, vector in rows
         }
 
+    @holds_database_lock
     def save_embeddings(self, embeddings: Iterable[StoredEmbedding]) -> None:
         """Vectors are stored as float16 (1 KB for 512 dimensions); plenty for cosine similarity and linear models."""
         self._connection.executemany(
@@ -271,6 +315,7 @@ class RatingStore:
         )
         self._connection.commit()
 
+    @holds_database_lock
     def load_locations(self) -> dict[str, PhotoLocation]:
         """GPS position and nearest town per file; rows without coordinates mark files that have no GPS data."""
         rows = self._connection.execute(
@@ -279,6 +324,7 @@ class RatingStore:
         ).fetchall()
         return {row[0]: build_photo_location(row) for row in rows}
 
+    @holds_database_lock
     def save_locations(self, locations: Iterable[PhotoLocation]) -> None:
         self._connection.executemany(
             "INSERT OR REPLACE INTO locations (relative_path, size_bytes, modified_timestamp_utc, latitude_deg, "
@@ -304,10 +350,12 @@ class RatingStore:
         )
         self._connection.commit()
 
+    @holds_database_lock
     def load_setting(self, key: str) -> str | None:
         row = self._connection.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
         return None if row is None else row[0]
 
+    @holds_database_lock
     def save_setting(self, *, key: str, value: str) -> None:
         self._connection.execute(
             "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -315,6 +363,7 @@ class RatingStore:
         )
         self._connection.commit()
 
+    @holds_database_lock
     def update_file_size(self, *, relative_path: str, size_bytes: int) -> None:
         """A photo was rewritten in place (rating embedded, modification time kept): keep its cached fingerprint,
         metadata and AI description valid instead of recomputing them."""
@@ -325,6 +374,7 @@ class RatingStore:
             )
         self._connection.commit()
 
+    @holds_database_lock
     def load_known_files(self) -> list[KnownFile]:
         """Every path with records; size and modification time from the first cache table that has them."""
         identities: dict[str, FileIdentity] = {}
@@ -341,6 +391,7 @@ class RatingStore:
         all_paths = sorted(set(identities) | set(rated_paths))
         return [KnownFile(relative_path=path, identity=identities.get(path)) for path in all_paths]
 
+    @holds_database_lock
     def move_file_records(self, file_moves: Iterable[FileMove]) -> None:
         """Re-key every record of each moved photo; one transaction, so a crash leaves all or nothing moved."""
         with self._connection:
@@ -351,6 +402,7 @@ class RatingStore:
                         (file_move.new_relative_path, file_move.old_relative_path),
                     )
 
+    @holds_database_lock
     def delete_file_records(self, relative_paths: Iterable[str]) -> None:
         """Forget photos entirely: rating, fingerprint, metadata and AI description."""
         path_rows = [(relative_path,) for relative_path in relative_paths]
@@ -358,6 +410,7 @@ class RatingStore:
             for table in self._FILE_RECORD_TABLES:
                 self._connection.executemany(f"DELETE FROM {table} WHERE relative_path = ?", path_rows)
 
+    @holds_database_lock
     def close(self) -> None:
         self._connection.close()
 
