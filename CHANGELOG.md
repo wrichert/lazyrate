@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.5
 
 - Fix: on a NAS (SMB / NFS share) the background indexers crashed with "database is locked"; SQLite keeps
   the rollback journal there, so lazyrate's own connections now take turns
